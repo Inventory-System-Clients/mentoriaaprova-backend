@@ -1,0 +1,33 @@
+import { env } from "./config/env.js";
+import { criarApp } from "./app.js";
+import { migrar } from "./database/migrate.js";
+import { sincronizar } from "./services/legado/importador.js";
+import { legadoConfigurado } from "./services/legado/cliente.js";
+
+process.env.TZ = env.timezone;
+
+const iniciarSincronizacaoLegado = () => {
+  if (!legadoConfigurado() || !env.legado.intervaloMin) {
+    console.log("[legado] sincronização automática desligada.");
+    return;
+  }
+  const rodar = () =>
+    sincronizar({ origem: "agendada" })
+      .then((r) => console.log(`[legado] sincronização ${r.resumo?.modo} concluída.`))
+      .catch((e) => console.error("[legado] falhou:", e.message));
+  setTimeout(rodar, 60_000).unref();
+  setInterval(rodar, env.legado.intervaloMin * 60_000).unref();
+  console.log(`[legado] sincronizando a cada ${env.legado.intervaloMin} min.`);
+};
+
+const iniciar = async () => {
+  await migrar();
+  const app = criarApp();
+  app.listen(env.porta, () => console.log(`[api] Mentoria Aprova ouvindo na porta ${env.porta}`));
+  iniciarSincronizacaoLegado();
+};
+
+iniciar().catch((erro) => {
+  console.error("[api] falha ao iniciar:", erro);
+  process.exit(1);
+});

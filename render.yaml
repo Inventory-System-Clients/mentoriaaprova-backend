@@ -1,0 +1,41 @@
+services:
+  - type: web
+    name: mentoriaaprova-backend
+    runtime: node
+    plan: starter
+    region: oregon
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TZ
+        value: America/Fortaleza
+      - key: DATABASE_URL
+        fromDatabase:
+          name: mentoriaaprova-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: COFRE_CHAVE
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: PUBLIC_API_URL
+        sync: false
+      - key: LEGADO_URL
+        value: https://cursos.mentoriaaprova.com.br
+      - key: LEGADO_EXPORT_KEY
+        sync: false
+      - key: LEGADO_SYNC_MINUTOS
+        value: "30"
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+
+databases:
+  - name: mentoriaaprova-db
+    plan: basic-256mb
+    region: oregon
