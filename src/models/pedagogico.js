@@ -193,7 +193,7 @@ export const VideoProgresso = sequelize.define(
     percentual: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     concluida: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   },
-  { tableName: "video_progresso", indexes: [{ unique: true, fields: ["usuario_id", "video_id"] }] },
+  { tableName: "video_progresso", indexes: [{ unique: true, fields: ["usuario_id", "video_id"] }, { fields: ["usuario_id", "updated_at"] }] },
 );
 
 export const AnotacaoAula = sequelize.define(

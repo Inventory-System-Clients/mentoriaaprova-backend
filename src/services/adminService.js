@@ -8,6 +8,7 @@ import { hashSenha, gerarTokenRedefinicao } from "./authService.js";
 import { esquecerUsuario } from "../middlewares/auth.js";
 import { resumo as resumoGamificacao } from "./gamificacaoService.js";
 import { erroHttp, paginacao, respostaPaginada, somenteDigitos } from "../utils/http.js";
+import { memo } from "../utils/cache.js";
 
 const q = async (sql, replacements = {}) => (await sequelize.query(sql, { replacements }))[0];
 
@@ -30,78 +31,92 @@ const SQL_ULTIMA_ATIVIDADE = `
   WHERE u.papel = 'ALUNO' AND u.status = 'ativo'
     AND EXISTS (SELECT 1 FROM matriculas m WHERE m.usuario_id = u.id AND m.status = 'ativa')`;
 
-export const dashboard = async () => {
-  const [alunos] = await q(`
-    SELECT COUNT(*)::int AS total,
-           COUNT(*) FILTER (WHERE status = 'ativo')::int AS ativos_cadastro,
-           COUNT(*) FILTER (WHERE created_at >= now() - interval '30 days')::int AS novos_30d
-      FROM usuarios WHERE papel = 'ALUNO'`);
-  const atividade = await q(SQL_ULTIMA_ATIVIDADE);
+// Painel: todas as consultas em paralelo e resultado em cache (60 s, servido
+// na hora e recalculado em segundo plano). Antes: ~3,4 s por abertura.
+export const dashboard = () => memo("admin:dashboard", 60_000, calcularDashboard);
+
+const calcularDashboard = async () => {
+  const [[alunos], atividade, [estudos], [conclusao], mentorias, engajados, [financeiro], [receita], planos, serie, listaGargalos] = await Promise.all([
+    q(`SELECT COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE created_at >= now() - interval '30 days')::int AS novos_30d
+         FROM usuarios WHERE papel = 'ALUNO'`),
+    q(SQL_ULTIMA_ATIVIDADE),
+    q(`SELECT COUNT(*) FILTER (WHERE status = 'finalizada' AND finalizado_em >= date_trunc('day', now() AT TIME ZONE 'America/Fortaleza') AT TIME ZONE 'America/Fortaleza')::int AS avaliacoes_hoje,
+              COUNT(*) FILTER (WHERE status = 'aberta')::int AS avaliacoes_abertas,
+              COUNT(*) FILTER (WHERE status = 'finalizada' AND aprovado AND finalizado_em >= now() - interval '30 days')::int AS aprovacoes_30d,
+              COUNT(*) FILTER (WHERE status = 'finalizada' AND finalizado_em >= now() - interval '30 days')::int AS finalizadas_30d
+         FROM avaliacoes`),
+    q(`SELECT (SELECT COUNT(*) FROM progresso_ciclos pc JOIN matriculas m ON m.usuario_id = pc.usuario_id AND m.mentoria_id = pc.mentoria_id AND m.status = 'ativa'
+                WHERE pc.aprovado OR pc.passado_direto)::int AS aprovados,
+              (SELECT COUNT(*) FROM matriculas m JOIN ciclos c ON c.mentoria_id = m.mentoria_id AND c.status = 'ativo' WHERE m.status = 'ativa')::int AS previstos`),
+    q(`SELECT me.id, me.nome, COUNT(DISTINCT m.usuario_id)::int AS alunos,
+              COUNT(DISTINCT a.usuario_id) FILTER (WHERE a.finalizado_em >= now() - interval '30 days')::int AS ativos_30d
+         FROM mentorias me
+         JOIN matriculas m ON m.mentoria_id = me.id AND m.status = 'ativa'
+         LEFT JOIN avaliacoes a ON a.mentoria_id = me.id AND a.usuario_id = m.usuario_id
+        GROUP BY me.id, me.nome ORDER BY ativos_30d DESC, alunos DESC LIMIT 8`),
+    q(`SELECT u.id, u.nome, x.respostas, x.acertos FROM (
+         SELECT usuario_id, COUNT(*)::int AS respostas, COUNT(*) FILTER (WHERE acertou)::int AS acertos
+           FROM avaliacao_questoes WHERE respondida_em >= now() - interval '30 days'
+          GROUP BY usuario_id ORDER BY respostas DESC LIMIT 12) x
+       JOIN usuarios u ON u.id = x.usuario_id AND u.papel = 'ALUNO' ORDER BY x.respostas DESC LIMIT 8`),
+    q(`SELECT COUNT(*) FILTER (WHERE s.status = 'ativa')::int AS assinaturas_ativas,
+              COUNT(*) FILTER (WHERE s.status = 'cancelada' AND s.cancelada_em >= now() - interval '30 days')::int AS canceladas_30d,
+              COUNT(*) FILTER (WHERE s.status = 'inadimplente')::int AS inadimplentes,
+              COUNT(*) FILTER (WHERE s.status = 'pendente')::int AS pendentes,
+              COALESCE(SUM(s.valor_centavos::numeric / GREATEST(p.frequencia_meses, 1)) FILTER (WHERE s.status = 'ativa'), 0)::int AS mrr_centavos
+         FROM assinaturas s JOIN planos p ON p.id = s.plano_id`),
+    q(`SELECT COALESCE(SUM(valor_centavos) FILTER (WHERE status = 'approved' AND pago_em >= date_trunc('month', now())), 0)::int AS mes_centavos,
+              COUNT(*) FILTER (WHERE status IN ('pending', 'in_process'))::int AS pagamentos_pendentes
+         FROM pagamentos`),
+    Plano.count(),
+    // Série diária (30 dias): provas entregues, aprovações e alunos que estudaram.
+    q(`SELECT to_char(d, 'YYYY-MM-DD') AS dia,
+              COALESCE(x.provas, 0)::int AS provas, COALESCE(x.aprovadas, 0)::int AS aprovadas, COALESCE(x.alunos, 0)::int AS alunos
+         FROM generate_series((now() AT TIME ZONE 'America/Fortaleza')::date - 29, (now() AT TIME ZONE 'America/Fortaleza')::date, interval '1 day') d
+         LEFT JOIN (
+           SELECT (finalizado_em AT TIME ZONE 'America/Fortaleza')::date AS dia, COUNT(*) AS provas,
+                  COUNT(*) FILTER (WHERE aprovado) AS aprovadas, COUNT(DISTINCT usuario_id) AS alunos
+             FROM avaliacoes WHERE status = 'finalizada' AND finalizado_em >= now() - interval '31 days' GROUP BY 1
+         ) x ON x.dia = d::date ORDER BY d`),
+    gargalos(),
+  ]);
+
   const agora = Date.now();
   const dias = atividade.map((a) => (a.ultima ? Math.floor((agora - new Date(a.ultima).getTime()) / 86400_000) : null));
-  const ativos7 = dias.filter((d) => d !== null && d <= 7).length;
-  const ativos30 = dias.filter((d) => d !== null && d <= 30).length;
   const evasao = FAIXAS_INATIVIDADE.map((f, i) => ({
     ...f,
     ate: Number.isFinite(f.ate) ? f.ate : null,
     alunos: dias.filter((d) => (d === null ? f.ate === Infinity : d > (i ? FAIXAS_INATIVIDADE[i - 1].ate : 0) && d <= f.ate)).length,
   }));
-
-  const [estudos] = await q(`
-    SELECT COUNT(*) FILTER (WHERE status = 'finalizada' AND finalizado_em >= date_trunc('day', now() AT TIME ZONE 'America/Fortaleza') AT TIME ZONE 'America/Fortaleza')::int AS avaliacoes_hoje,
-           COUNT(*) FILTER (WHERE status = 'aberta')::int AS avaliacoes_abertas,
-           COUNT(*) FILTER (WHERE status = 'finalizada' AND aprovado AND finalizado_em >= now() - interval '30 days')::int AS aprovacoes_30d,
-           COUNT(*) FILTER (WHERE status = 'finalizada' AND finalizado_em >= now() - interval '30 days')::int AS finalizadas_30d
-      FROM avaliacoes`);
-  const [conclusao] = await q(`
-    SELECT COUNT(pc.*) FILTER (WHERE pc.aprovado OR pc.passado_direto)::int AS aprovados,
-           (SELECT COUNT(*) FROM matriculas m JOIN ciclos c ON c.mentoria_id = m.mentoria_id AND c.status = 'ativo' WHERE m.status = 'ativa')::int AS previstos
-      FROM progresso_ciclos pc
-      JOIN matriculas m ON m.usuario_id = pc.usuario_id AND m.mentoria_id = pc.mentoria_id AND m.status = 'ativa'`);
-
-  const mentorias = await q(`
-    SELECT me.id, me.nome, COUNT(DISTINCT m.usuario_id)::int AS alunos,
-           COUNT(DISTINCT a.usuario_id) FILTER (WHERE a.finalizado_em >= now() - interval '30 days')::int AS ativos_30d
-      FROM mentorias me
-      JOIN matriculas m ON m.mentoria_id = me.id AND m.status = 'ativa'
-      LEFT JOIN avaliacoes a ON a.mentoria_id = me.id AND a.usuario_id = m.usuario_id
-     GROUP BY me.id, me.nome ORDER BY ativos_30d DESC, alunos DESC LIMIT 8`);
-  const engajados = await q(`
-    SELECT u.id, u.nome, COUNT(aq.*)::int AS respostas, COUNT(aq.*) FILTER (WHERE aq.acertou)::int AS acertos
-      FROM avaliacao_questoes aq JOIN usuarios u ON u.id = aq.usuario_id
-     WHERE aq.respondida_em >= now() - interval '30 days' AND u.papel = 'ALUNO'
-     GROUP BY u.id, u.nome ORDER BY respostas DESC LIMIT 8`);
-
-  const [financeiro] = await q(`
-    SELECT COUNT(*) FILTER (WHERE s.status = 'ativa')::int AS assinaturas_ativas,
-           COUNT(*) FILTER (WHERE s.status = 'cancelada' AND s.cancelada_em >= now() - interval '30 days')::int AS canceladas_30d,
-           COUNT(*) FILTER (WHERE s.status = 'inadimplente')::int AS inadimplentes,
-           COUNT(*) FILTER (WHERE s.status = 'pendente')::int AS pendentes,
-           COALESCE(SUM(s.valor_centavos::numeric / GREATEST(p.frequencia_meses, 1)) FILTER (WHERE s.status = 'ativa'), 0)::int AS mrr_centavos
-      FROM assinaturas s JOIN planos p ON p.id = s.plano_id`);
-  const [receita] = await q(`
-    SELECT COALESCE(SUM(valor_centavos) FILTER (WHERE status = 'approved' AND pago_em >= date_trunc('month', now())), 0)::int AS mes_centavos,
-           COUNT(*) FILTER (WHERE status IN ('pending', 'in_process'))::int AS pagamentos_pendentes
-      FROM pagamentos`);
-
   return {
-    alunos: { total: alunos.total, ativos7d: ativos7, ativos30d: ativos30, novos30d: alunos.novos_30d, comMatricula: atividade.length },
+    geradoEm: new Date(),
+    alunos: {
+      total: alunos.total,
+      ativos7d: dias.filter((d) => d !== null && d <= 7).length,
+      ativos30d: dias.filter((d) => d !== null && d <= 30).length,
+      novos30d: alunos.novos_30d,
+      comMatricula: atividade.length,
+    },
     estudos: {
       ...estudos,
       taxaAprovacao30d: estudos.finalizadas_30d ? Math.round((estudos.aprovacoes_30d / estudos.finalizadas_30d) * 100) : null,
       taxaConclusao: conclusao.previstos ? Math.round((conclusao.aprovados / conclusao.previstos) * 100) : null,
     },
+    serie,
     evasao,
-    financeiro: { ...financeiro, receitaMesCentavos: receita.mes_centavos, pagamentosPendentes: receita.pagamentos_pendentes, configurado: (await Plano.count()) > 0 },
+    financeiro: { ...financeiro, receitaMesCentavos: receita.mes_centavos, pagamentosPendentes: receita.pagamentos_pendentes, configurado: planos > 0 },
     mentorias,
     engajados: engajados.map((e) => ({ ...e, aproveitamento: e.respostas ? Math.round((e.acertos / e.respostas) * 100) : 0 })),
-    gargalos: await gargalos(5),
+    gargalos: listaGargalos.slice(0, 5),
   };
 };
 
 // Conteúdos com maior taxa de erro, ordenados pelo limite inferior do
 // intervalo de Wilson (95%): pouco volume não domina o topo.
-export const gargalos = async (limite = 20) => {
+export const gargalos = (limite = 50) => memo("admin:gargalos", 5 * 60_000, calcularGargalos).then((l) => l.slice(0, limite));
+
+const calcularGargalos = async () => {
   const linhas = await q(`
     SELECT c.id, c.nome, d.nome AS disciplina, COUNT(*)::int AS respostas, COUNT(*) FILTER (WHERE NOT aq.acertou)::int AS erros,
            COUNT(DISTINCT aq.usuario_id)::int AS alunos
@@ -117,12 +132,13 @@ export const gargalos = async (limite = 20) => {
       const wilson = (p + (z * z) / (2 * n) - z * Math.sqrt((p * (1 - p) + (z * z) / (4 * n)) / n)) / (1 + (z * z) / n);
       return { ...l, taxaErro: Math.round(p * 1000) / 10, indice: Math.round(wilson * 1000) / 10 };
     })
-    .sort((a, b) => b.indice - a.indice || b.respostas - a.respostas)
-    .slice(0, limite);
+    .sort((a, b) => b.indice - a.indice || b.respostas - a.respostas);
 };
 
 // Alunos em risco: inatividade + reprovações seguidas + baixo aproveitamento.
-export const alunosEmRisco = async () => {
+export const alunosEmRisco = () => memo("admin:risco", 2 * 60_000, calcularRisco);
+
+const calcularRisco = async () => {
   const atividade = await q(SQL_ULTIMA_ATIVIDADE);
   const ultimos = new Map(atividade.map((a) => [a.id, a.ultima]));
   const reprovacoes = await q(`

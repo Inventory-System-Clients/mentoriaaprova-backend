@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
+import compression from "compression";
 import { env } from "./config/env.js";
 import { limitar } from "./middlewares/limite.js";
 import authRoutes from "./routes/auth.routes.js";
@@ -14,6 +15,7 @@ export const criarApp = () => {
   app.set("trust proxy", 1); // Render fica atrás de proxy: req.ip = IP real do aluno.
   app.disable("x-powered-by");
   app.use(helmet());
+  app.use(compression({ threshold: 1024 }));
   app.use(
     cors({
       origin: (origem, cb) => {

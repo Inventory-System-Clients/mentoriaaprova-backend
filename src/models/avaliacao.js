@@ -69,7 +69,7 @@ export const Avaliacao = sequelize.define(
     origem: { type: DataTypes.STRING(20), allowNull: false, defaultValue: "plataforma" },
     verificada: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
   },
-  { tableName: "avaliacoes", indexes: [{ fields: ["usuario_id", "ciclo_id"] }, { fields: ["status"] }, { fields: ["finalizado_em"] }] },
+  { tableName: "avaliacoes", indexes: [{ fields: ["usuario_id", "ciclo_id"] }, { fields: ["status"] }, { fields: ["finalizado_em"] }, { fields: ["usuario_id", "finalizado_em"] }, { fields: ["mentoria_id", "usuario_id"] }] },
 );
 
 export const AvaliacaoQuestao = sequelize.define(
@@ -85,7 +85,7 @@ export const AvaliacaoQuestao = sequelize.define(
     acertou: DataTypes.BOOLEAN,
     respondidaEm: DataTypes.DATE,
   },
-  { tableName: "avaliacao_questoes", indexes: [{ unique: true, fields: ["avaliacao_id", "questao_id"] }, { fields: ["usuario_id", "questao_id"] }, { fields: ["conteudo_id"] }] },
+  { tableName: "avaliacao_questoes", indexes: [{ unique: true, fields: ["avaliacao_id", "questao_id"] }, { fields: ["usuario_id", "questao_id"] }, { fields: ["conteudo_id"] }, { fields: ["respondida_em"] }, { fields: ["questao_id"] }] },
 );
 
 export const QuestaoReporte = sequelize.define(

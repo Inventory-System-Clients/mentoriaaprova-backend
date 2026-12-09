@@ -78,6 +78,10 @@ export const resumo = async (usuarioId) => {
     ultimos7.unshift({ dia, xp: Number(porDia.find((d) => d.dia === dia)?.xp || 0) });
     dia = diaAnterior(dia);
   }
+  // Calendário de estudo (12 semanas) para o mapa de calor.
+  const xpDoDia = new Map(porDia.map((d) => [d.dia, Number(d.xp)]));
+  const calendario = [];
+  for (let i = 0, dia = hoje; i < 84; i++, dia = diaAnterior(dia)) calendario.unshift({ dia, xp: xpDoDia.get(dia) || 0 });
   const obtidas = new Map(conquistas.map((c) => [c.codigo, c]));
   return {
     ativa: config.ativa,
@@ -87,6 +91,8 @@ export const resumo = async (usuarioId) => {
     estudouHoje: xpHoje > 0,
     metaDiaria: { xp: config.metaDiariaXp, xpHoje, questoes: config.metaDiariaQuestoes, questoesHoje, atingida: xpHoje >= config.metaDiariaXp },
     ultimos7,
+    calendario,
+    diasEstudados84: calendario.filter((d) => d.xp > 0).length,
     conquistas: CONQUISTAS.map((c) => ({ ...c, obtida: obtidas.has(c.codigo), obtidaEm: obtidas.get(c.codigo)?.createdAt || null })),
   };
 };
