@@ -97,9 +97,13 @@ router.put("/perfil", rota(async (req, res) => {
 }));
 
 router.get("/assinatura", rota(async (req, res) => res.json(await financeiro.minhaAssinatura(req.usuario.id))));
-router.get("/planos", rota(async (_req, res) => res.json(await financeiro.planos.listar(true))));
-router.post("/planos/simular", rota(async (req, res) => res.json(await financeiro.simular(id(req.body?.planoId), req.body?.cupom))));
-router.post("/assinaturas", limitar({ chave: "assinar", janelaMs: 10 * 60_000, maximo: 10 }), rota(async (req, res) => res.status(201).json(await financeiro.assinar(req.usuario, { planoId: id(req.body?.planoId), cupom: req.body?.cupom }))));
+router.get("/planos", rota(async (_req, res) => res.json(await financeiro.planos.listar(true, { comMentorias: true }))));
+router.post("/planos/simular", rota(async (req, res) => {
+  const r = await financeiro.simular(id(req.body?.planoId), req.body?.cupom, req.body?.forma);
+  res.json({ valorCentavos: r.valorCentavos, valorOriginalCentavos: r.valorOriginalCentavos, cupom: r.cupom, opcao: r.opcao });
+}));
+router.post("/assinaturas", limitar({ chave: "assinar", janelaMs: 10 * 60_000, maximo: 10 }), rota(async (req, res) => res.status(201).json(await financeiro.assinar(req.usuario, { planoId: id(req.body?.planoId), forma: req.body?.forma, cupom: req.body?.cupom }))));
+router.post("/assinaturas/:id/pagar", limitar({ chave: "pagar", janelaMs: 10 * 60_000, maximo: 10 }), rota(async (req, res) => res.json(await financeiro.linkDePagamento(req.usuario, id(req.params.id)))));
 router.post("/assinaturas/:id/cancelar", rota(async (req, res) => res.json(await financeiro.cancelar(req.usuario, id(req.params.id)))));
 router.post("/assinaturas/:id/alterar-plano", rota(async (req, res) => res.json(await financeiro.alterarPlano(req.usuario, id(req.params.id), id(req.body?.planoId)))));
 

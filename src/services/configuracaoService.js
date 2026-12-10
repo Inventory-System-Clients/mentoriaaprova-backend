@@ -71,6 +71,7 @@ const whatsapp = z.object({
   enviarNotasBaixas: z.boolean(),
   enviarParabens: z.boolean(),
   avisarDuvidaRespondida: z.boolean(),
+  avisosCobranca: z.boolean(),
 });
 
 // Pesos da pontuação do ranking de cada mentoria.
@@ -122,13 +123,13 @@ export const GRUPOS = {
   },
   cobranca: {
     schema: cobranca,
-    padrao: { diasAvisoVencimento: 3, diasToleranciaInadimplencia: 5, bloquearAcessoInadimplente: true, tentativasRecobranca: 3, intervaloRecobrancaDias: 2 },
+    padrao: { diasAvisoVencimento: 5, diasToleranciaInadimplencia: 2, bloquearAcessoInadimplente: true, tentativasRecobranca: 3, intervaloRecobrancaDias: 2 },
   },
   whatsapp: {
     schema: whatsapp,
     padrao: {
       ativo: false, modoSimulacao: true, horaInicio: 9, horaFim: 20, maxPorAlunoSemana: 2, maxPorDia: 300, segundosEntreEnvios: 20,
-      enviarSaudade: true, enviarNotasBaixas: true, enviarParabens: true, avisarDuvidaRespondida: true,
+      enviarSaudade: true, enviarNotasBaixas: true, enviarParabens: true, avisarDuvidaRespondida: true, avisosCobranca: true,
     },
   },
   ranking: {

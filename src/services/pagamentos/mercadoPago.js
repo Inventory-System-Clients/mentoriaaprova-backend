@@ -75,6 +75,34 @@ export const criarAssinatura = ({ referencia, email, motivo, valorCentavos, freq
     auto_recurring: { frequency: frequenciaMeses, frequency_type: "months", transaction_amount: valorCentavos / 100, currency_id: "BRL" },
   }, { idempotencia: `assinatura-${referencia}` });
 
+// Checkout Pro (pagamento único): Pix, boleto e cartão, conforme o plano.
+// Sem notification_url: as notificações chegam pelo webhook cadastrado no
+// painel do Mercado Pago (evento Pagamentos), que vem assinado.
+export const criarPreferencia = ({ referencia, titulo, valorCentavos, pagador, metodos, parcelasMax, urlRetorno, expiraEm }) => {
+  const excluidos = [];
+  if (!metodos.pix) excluidos.push({ id: "bank_transfer" });
+  if (!metodos.boleto) excluidos.push({ id: "ticket" });
+  if (!metodos.cartao) excluidos.push({ id: "credit_card" }, { id: "debit_card" }, { id: "prepaid_card" });
+  excluidos.push({ id: "atm" });
+  const cpf = String(pagador.cpf || "").replace(/\D/g, "");
+  return chamar("POST", "/checkout/preferences", {
+    items: [{ id: referencia, title: titulo.slice(0, 250), quantity: 1, unit_price: valorCentavos / 100, currency_id: "BRL" }],
+    payer: {
+      email: pagador.email,
+      name: pagador.nome,
+      ...(cpf.length === 11 ? { identification: { type: "CPF", number: cpf } } : {}),
+    },
+    external_reference: referencia,
+    payment_methods: { excluded_payment_types: excluidos, installments: Math.max(1, parcelasMax || 1) },
+    back_urls: { success: urlRetorno, pending: urlRetorno, failure: urlRetorno },
+    auto_return: "approved",
+    statement_descriptor: "MENTORIA APROVA",
+    expires: true,
+    expiration_date_to: expiraEm.toISOString(),
+    date_of_expiration: expiraEm.toISOString(),
+  }, { idempotencia: `preferencia-${referencia}` });
+};
+
 export const consultarAssinatura = (id) => chamar("GET", `/preapproval/${encodeURIComponent(id)}`);
 export const cancelarAssinatura = (id) => chamar("PUT", `/preapproval/${encodeURIComponent(id)}`, { status: "cancelled" });
 export const alterarValor = (id, valorCentavos) => chamar("PUT", `/preapproval/${encodeURIComponent(id)}`, { auto_recurring: { transaction_amount: valorCentavos / 100, currency_id: "BRL" } });

@@ -102,3 +102,25 @@ export const dentroDaJanela = (agora, horaInicio, horaFim) => {
   const h = Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hour12: false, timeZone: "America/Fortaleza" }).format(agora)) % 24;
   return h >= horaInicio && h < horaFim;
 };
+
+// Avisos de cobrança (transacionais: saem mesmo para quem desligou o mascote).
+export const textoCobranca = (tipo, { nome, fim, limite, valor, link, linkSite }) => {
+  const n = nome || "tudo bem";
+  const pagar = link ? `\n\nPague por aqui (Pix, boleto ou cartão): ${link}` : linkSite ? `\n\nVeja em: ${linkSite}` : "";
+  switch (tipo) {
+    case "cobranca_renovacao":
+      return `Oi, ${n}! Aqui é o Aprovinho, da Mentoria Aprova. Seu acesso vai até ${fim}. Para continuar estudando sem interrupção, já deixei sua renovação pronta: ${valor}.${pagar}`;
+    case "cobranca_atraso":
+      return `${n}, seu acesso venceu em ${fim} e ainda não identificamos o pagamento. Você tem até ${limite} para pagar antes do bloqueio.${pagar}`;
+    case "cobranca_atraso_cartao":
+      return `${n}, não conseguimos cobrar a mensalidade no seu cartão. O Mercado Pago vai tentar de novo, mas, se precisar, atualize o cartão até ${limite} para não perder o acesso.${pagar}`;
+    case "cobranca_recusada":
+      return `${n}, o pagamento no seu cartão foi recusado. O Mercado Pago vai tentar de novo nos próximos dias. Se o cartão mudou, atualize para não perder o acesso.${pagar}`;
+    case "cobranca_bloqueio":
+      return `${n}, seu acesso à Mentoria Aprova foi pausado por falta de pagamento. Assim que o pagamento for confirmado, ele volta sozinho, na hora.${pagar}`;
+    case "cobranca_confirmada":
+      return `Pagamento confirmado, ${n}! Seu acesso está garantido até ${fim}. Bons estudos, estou torcendo por você!`;
+    default:
+      return null;
+  }
+};

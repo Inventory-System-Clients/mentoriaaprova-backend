@@ -8,6 +8,7 @@ import authRoutes from "./routes/auth.routes.js";
 import alunoRoutes from "./routes/aluno.routes.js";
 import adminRoutes from "./routes/admin.routes.js";
 import webhookRoutes from "./routes/webhooks.routes.js";
+import publicoRoutes from "./routes/publico.routes.js";
 import { sequelize } from "./database/connection.js";
 
 export const criarApp = () => {
@@ -42,6 +43,7 @@ export const criarApp = () => {
   app.use("/api/aluno", alunoRoutes);
   app.use("/api/admin", adminRoutes);
   app.use("/api/webhooks", webhookRoutes);
+  app.use("/api/publico", publicoRoutes);
 
   app.use((_req, res) => res.status(404).json({ error: "Rota não encontrada." }));
 

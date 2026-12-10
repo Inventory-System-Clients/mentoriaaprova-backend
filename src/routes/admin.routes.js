@@ -189,6 +189,19 @@ router.post("/cupons", exigir("financeiro:editar"), rota(async (req, res) => res
 router.put("/cupons/:id", exigir("financeiro:editar"), rota(async (req, res) => res.json(await financeiro.cupons.salvar(req.body || {}, id(req.params.id)))));
 router.get("/assinaturas", exigir("financeiro:ver"), rota(async (req, res) => res.json(await financeiro.listarAssinaturas(req.query))));
 router.get("/pagamentos", exigir("financeiro:ver"), rota(async (req, res) => res.json(await financeiro.listarPagamentos(req.query))));
+router.get("/cobrancas", exigir("financeiro:ver"), rota(async (req, res) => res.json(await financeiro.listarCobrancas(req.query))));
+router.post("/cobrancas/rotina", exigir("financeiro:editar"), rota(async (req, res) => {
+  auditar(req, "ROTINA_COBRANCA", "Assinatura", null, {});
+  res.json(await financeiro.rotinaCobranca());
+}));
+// Link de pagamento para a equipe mandar ao aluno (venda pelo WhatsApp/comercial).
+router.post("/alunos/:id/link-pagamento", exigir("alunos:editar"), rota(async (req, res) => {
+  const aluno = await Usuario.findByPk(id(req.params.id));
+  if (!aluno || aluno.papel !== "ALUNO") throw erroHttp(404, "Aluno não encontrado.");
+  const r = await financeiro.assinar(aluno, { planoId: id(req.body?.planoId), forma: req.body?.forma, cupom: req.body?.cupom }, { criadaPor: req.usuario.id });
+  auditar(req, "LINK_PAGAMENTO", "Usuario", aluno.id, { planoId: req.body?.planoId, forma: req.body?.forma, assinaturaId: r.assinaturaId });
+  res.json(r);
+}));
 router.post("/assinaturas/:id/cancelar", exigir("financeiro:editar"), rota(async (req, res) => {
   const a = await financeiro.cancelar(req.usuario, id(req.params.id));
   auditar(req, "CANCELAR_ASSINATURA", "Assinatura", a.id, {});

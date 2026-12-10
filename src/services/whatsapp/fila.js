@@ -6,7 +6,7 @@ import { calcularSequencia } from "../gamificacaoService.js";
 import { hojeISO } from "../progressaoService.js";
 import { env } from "../../config/env.js";
 import { erroHttp, paginacao, respostaPaginada } from "../../utils/http.js";
-import { planejarMensagem, normalizarTelefone, dentroDaJanela, textoDuvidaRespondida, primeiroNome } from "./mensagens.js";
+import { planejarMensagem, normalizarTelefone, dentroDaJanela, textoDuvidaRespondida, primeiroNome, textoCobranca } from "./mensagens.js";
 import { enviarTexto } from "./evolution.js";
 
 // Aprovinho no WhatsApp: a cada ciclo, planeja as mensagens do dia (sem
@@ -58,7 +58,7 @@ export const planejar = async () => {
   const alunos = await sinaisDosAlunos();
   const recentes = new Map((await q(
     `SELECT usuario_id, COUNT(*)::int AS n FROM mensagens_whatsapp
-      WHERE created_at >= NOW() - INTERVAL '7 days' AND status IN ('pendente','enviada','simulada') AND tipo <> 'duvida' AND tipo <> 'teste'
+      WHERE created_at >= NOW() - INTERVAL '7 days' AND status IN ('pendente','enviada','simulada') AND tipo <> 'duvida' AND tipo <> 'teste' AND tipo NOT LIKE 'cobranca%'
       GROUP BY usuario_id`,
   )).map((l) => [l.usuario_id, l.n]));
   const jaUsadas = new Set((await MensagemWhatsapp.findAll({ attributes: ["referencia"], where: { createdAt: { [Op.gte]: new Date(Date.now() - 120 * 86_400_000) }, referencia: { [Op.ne]: null } }, raw: true })).map((m) => m.referencia));
@@ -81,13 +81,14 @@ let rodando = false;
 export const ciclo = async ({ forcar = false } = {}) => {
   if (rodando) return { emAndamento: true };
   const cfg = await lerGrupo("whatsapp");
-  if (!cfg.ativo && !forcar) return { desligado: true };
+  // Avisos de cobrança saem mesmo com o mascote desligado.
+  if (!cfg.ativo && !cfg.avisosCobranca && !forcar) return { desligado: true };
   if (!dentroDaJanela(new Date(), cfg.horaInicio, cfg.horaFim)) return { foraDoHorario: true };
   rodando = true;
   try {
     // Pendentes velhas perdem o sentido ("faz 3 dias…" enviada uma semana depois).
     await MensagemWhatsapp.update({ status: "cancelada", erro: "Expirou na fila" }, { where: { status: "pendente", createdAt: { [Op.lt]: new Date(Date.now() - 36 * 3_600_000) } } });
-    const { plano } = await planejar();
+    const { plano } = cfg.ativo || forcar ? await planejar() : { plano: [] };
     if (plano.length) {
       await MensagemWhatsapp.bulkCreate(plano.map((p) => ({ usuarioId: p.usuarioId, telefone: p.telefone, tipo: p.tipo, texto: p.texto, referencia: p.referencia })), { ignoreDuplicates: true });
     }
@@ -95,7 +96,9 @@ export const ciclo = async ({ forcar = false } = {}) => {
     const vagas = Math.max(0, cfg.maxPorDia - enviadasHoje);
     // O ciclo roda a cada 10 min; envia o que cabe nesse intervalo.
     const porCiclo = Math.min(vagas, Math.max(1, Math.floor(540 / cfg.segundosEntreEnvios)));
-    const fila = await MensagemWhatsapp.findAll({ where: { status: "pendente" }, order: [["createdAt", "ASC"]], limit: porCiclo });
+    // Cobrança primeiro; do mascote só se ele estiver ligado.
+    const tipos = cfg.ativo || forcar ? {} : { tipo: { [Op.like]: "cobranca%" } };
+    const fila = await MensagemWhatsapp.findAll({ where: { status: "pendente", ...tipos }, order: [[sequelize.literal("CASE WHEN tipo LIKE 'cobranca%' THEN 0 ELSE 1 END"), "ASC"], ["createdAt", "ASC"]], limit: porCiclo });
     let enviadas = 0;
     let erros = 0;
     for (const [i, m] of fila.entries()) {
@@ -111,7 +114,7 @@ export const ciclo = async ({ forcar = false } = {}) => {
 
 const enviarUma = async (m, simulacao) => {
   // O aluno pode ter desligado depois de a mensagem entrar na fila.
-  if (m.usuarioId && m.tipo !== "teste") {
+  if (m.usuarioId && m.tipo !== "teste" && !m.tipo.startsWith("cobranca")) {
     const u = await Usuario.findByPk(m.usuarioId, { attributes: ["preferencias", "status"] });
     if (!u || u.status !== "ativo" || !optou(u.preferencias)) {
       await m.update({ status: "cancelada", erro: "Aluno desativou as mensagens" });
@@ -200,4 +203,17 @@ export const acaoMensagem = async (id, acao) => {
     await m.update({ status: "pendente", tentativas: 0, erro: null });
   } else throw erroHttp(422, "Ação inválida.");
   return m;
+};
+
+// Aviso de cobrança para a fila (uma vez por referência). Respeita só o
+// liga/desliga "avisosCobranca"; o aluno não desliga avisos do próprio pagamento.
+export const avisarCobranca = async (usuarioId, tipo, dados = {}) => {
+  const cfg = await lerGrupo("whatsapp");
+  if (!cfg.avisosCobranca) return;
+  const u = await Usuario.findByPk(usuarioId, { attributes: ["id", "nome", "telefone"] });
+  const numero = normalizarTelefone(u?.telefone);
+  if (!numero) return;
+  const texto = textoCobranca(tipo, { ...dados, nome: primeiroNome(u.nome), linkSite: env.frontendUrls[0] ? `${env.frontendUrls[0].replace(/\/$/, "")}/aluno/assinatura` : "" });
+  if (!texto) return;
+  await MensagemWhatsapp.bulkCreate([{ usuarioId: u.id, telefone: numero, tipo, texto, referencia: `cobranca:${dados.referencia || `${tipo}:${Date.now()}`}` }], { ignoreDuplicates: true });
 };

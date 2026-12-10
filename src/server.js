@@ -5,6 +5,7 @@ import { sincronizar } from "./services/legado/importador.js";
 import { legadoConfigurado } from "./services/legado/cliente.js";
 import { dashboard, alunosEmRisco } from "./services/adminService.js";
 import { iniciarAgendamento as iniciarWhatsapp } from "./services/whatsapp/fila.js";
+import { iniciarRotinaCobranca } from "./services/financeiroService.js";
 
 process.env.TZ = env.timezone;
 
@@ -28,6 +29,7 @@ const iniciar = async () => {
   app.listen(env.porta, () => console.log(`[api] Mentoria Aprova ouvindo na porta ${env.porta}`));
   iniciarSincronizacaoLegado();
   iniciarWhatsapp();
+  iniciarRotinaCobranca();
   // Aquece os indicadores: o primeiro acesso ao painel já sai do cache.
   Promise.all([dashboard(), alunosEmRisco()]).catch((e) => console.error("[cache] aquecimento:", e.message));
 };

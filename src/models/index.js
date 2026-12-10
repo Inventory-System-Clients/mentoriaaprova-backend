@@ -5,7 +5,7 @@ import {
 } from "./pedagogico.js";
 import { Banca, Orgao, Questao, Avaliacao, AvaliacaoQuestao, QuestaoReporte } from "./avaliacao.js";
 import { Configuracao, LogAuditoria, SincronizacaoLegado, XpEvento, ConquistaUsuario, VisitaDia, MensagemWhatsapp } from "./sistema.js";
-import { Plano, Cupom, Assinatura, Pagamento, WebhookEvento } from "./financeiro.js";
+import { Plano, Cupom, Assinatura, Pagamento, WebhookEvento, Cobranca } from "./financeiro.js";
 
 // Sem FOREIGN KEY no banco (constraints: false): os dados chegam do sistema
 // antigo, que não tinha integridade referencial, e a sincronização não pode
@@ -70,6 +70,9 @@ Assinatura.belongsTo(Plano, { foreignKey: "planoId", ...sem });
 Assinatura.belongsTo(Usuario, { foreignKey: "usuarioId", ...sem });
 Usuario.hasMany(Assinatura, { foreignKey: "usuarioId", ...sem });
 Pagamento.belongsTo(Assinatura, { foreignKey: "assinaturaId", ...sem });
+Assinatura.hasMany(Cobranca, { foreignKey: "assinaturaId", ...sem });
+Cobranca.belongsTo(Assinatura, { foreignKey: "assinaturaId", ...sem });
+Cobranca.belongsTo(Usuario, { foreignKey: "usuarioId", ...sem });
 Pagamento.belongsTo(Usuario, { foreignKey: "usuarioId", ...sem });
 
 export {
@@ -78,5 +81,5 @@ export {
   Ciclo, CicloConteudo, Matricula, ProgressoCiclo, Recurso, RecursoVinculo, Aula, VideoProgresso, AnotacaoAula, AulaAoVivo, Duvida,
   Banca, Orgao, Questao, Avaliacao, AvaliacaoQuestao, QuestaoReporte,
   Configuracao, LogAuditoria, SincronizacaoLegado, XpEvento, ConquistaUsuario, VisitaDia, MensagemWhatsapp,
-  Plano, Cupom, Assinatura, Pagamento, WebhookEvento,
+  Plano, Cupom, Assinatura, Pagamento, WebhookEvento, Cobranca,
 };
