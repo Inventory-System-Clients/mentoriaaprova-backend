@@ -19,7 +19,8 @@ export const lerCredenciais = async () => {
   const linha = await Configuracao.findByPk(CHAVE_CONFIG);
   if (linha?.valor?.cifrado) {
     try {
-      return decifrar(linha.valor.cifrado);
+      const c = decifrar(linha.valor.cifrado);
+      return { ...c, apiKey: limparChave(c.apiKey), merchantCode: String(c.merchantCode || "").trim().toUpperCase() };
     } catch {
       console.error("[sumup] credencial ilegível (COFRE_CHAVE trocada?)");
     }
@@ -27,9 +28,14 @@ export const lerCredenciais = async () => {
   return { apiKey: env.sumup.apiKey, merchantCode: env.sumup.merchantCode };
 };
 
+// Tira espaços, aspas e um "Bearer " colado junto por engano.
+const limparChave = (v) => String(v || "").trim().replace(/^["']|["']$/g, "").replace(/^Bearer\s+/i, "").trim();
+
 export const salvarCredenciais = async ({ apiKey, merchantCode }, usuarioId) => {
   const atuais = await lerCredenciais();
-  const novas = { apiKey: apiKey?.trim() || atuais.apiKey, merchantCode: merchantCode?.trim() || atuais.merchantCode };
+  const chave = limparChave(apiKey);
+  if (/^sup_pk_/i.test(chave)) throw erroHttp(422, "Essa é a chave PÚBLICA da SumUp (sup_pk_…). Cole a chave SECRETA, que começa com sup_sk_.");
+  const novas = { apiKey: chave || atuais.apiKey, merchantCode: String(merchantCode || "").trim().toUpperCase() || atuais.merchantCode };
   if (!novas.apiKey || !novas.merchantCode) throw erroHttp(422, "Informe a API key e o merchant code da SumUp.");
   await Configuracao.upsert({ chave: CHAVE_CONFIG, valor: { cifrado: cifrar(novas) }, atualizadoPor: usuarioId });
   return statusCredenciais();
@@ -55,11 +61,39 @@ const chamar = async (metodo, caminho, corpo) => {
   if (!resposta.ok) {
     const motivo = dados?.message || dados?.error_message || dados?.error_code || (Array.isArray(dados) ? dados.map((e) => e.message).join("; ") : "");
     console.error(`[sumup] ${metodo} ${caminho} → ${resposta.status}`, motivo);
-    const e = erroHttp(502, "A SumUp recusou a operação. Tente novamente em instantes.", { status: resposta.status, motivo });
+    const mensagem = resposta.status === 401
+      ? "A SumUp não aceitou a chave de acesso (erro 401). A equipe precisa conferir a API key em Financeiro › Integração."
+      : resposta.status === 403
+        ? "A conta SumUp não tem permissão para esta operação (erro 403). Peça à SumUp para liberar pagamentos online pela API."
+        : "A SumUp recusou a operação. Tente novamente em instantes.";
+    const e = erroHttp(502, mensagem, { status: resposta.status, motivo });
     e.sumupStatus = resposta.status;
     throw e;
   }
   return { ...dados, _http: resposta.status };
+};
+
+// Pergunta à SumUp de quem é a chave e confere o merchant code.
+export const testarConexao = async () => {
+  const { apiKey, merchantCode } = await lerCredenciais();
+  if (!apiKey) return { ok: false, motivo: "Nenhuma API key cadastrada." };
+  if (/^sup_pk_/i.test(apiKey)) return { ok: false, motivo: "A chave cadastrada é a PÚBLICA (sup_pk_…). Cadastre a SECRETA (sup_sk_…)." };
+  try {
+    const eu = await chamar("GET", "/v0.1/me");
+    const perfil = eu.merchant_profile || {};
+    const codigoConta = perfil.merchant_code || null;
+    return {
+      ok: true,
+      merchantCodeConta: codigoConta,
+      merchantCodeCadastrado: merchantCode || null,
+      confere: !codigoConta || !merchantCode || codigoConta.toUpperCase() === merchantCode.toUpperCase(),
+      empresa: perfil.company_name || perfil.doing_business_as?.business_name || null,
+      pais: perfil.country || null,
+      teste: /test/i.test(apiKey),
+    };
+  } catch (e) {
+    return { ok: false, status: e.sumupStatus || null, motivo: e.sumupStatus === 401 ? "A SumUp não reconheceu a chave (401). Gere uma nova chave SECRETA no painel da SumUp e cadastre de novo." : e.message };
+  }
 };
 
 const reais = (centavos) => Math.round(centavos) / 100;

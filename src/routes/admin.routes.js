@@ -175,6 +175,7 @@ router.put("/financeiro/credenciais", exigir("configuracoes:editar"), rota(async
   res.json(r);
 }));
 router.get("/financeiro/sumup", exigir("financeiro:ver"), rota(async (_req, res) => res.json({ ...(await sumupApi.statusCredenciais()), webhookUrl: `${env.publicApiUrl || ""}/api/webhooks/sumup`, provedor: (await config.lerGrupo("pagamentos")).provedor })));
+router.post("/financeiro/sumup/testar", exigir("financeiro:ver"), rota(async (_req, res) => res.json(await sumupApi.testarConexao())));
 router.put("/financeiro/sumup", exigir("configuracoes:editar"), rota(async (req, res) => {
   const r = await sumupApi.salvarCredenciais(req.body || {}, req.usuario.id);
   auditar(req, "CREDENCIAIS_PAGAMENTO", "Configuracao", "sumup", { chaveTrocada: Boolean(req.body?.apiKey), merchantCode: r.merchantCode });
