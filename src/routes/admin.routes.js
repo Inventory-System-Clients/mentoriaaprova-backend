@@ -178,7 +178,14 @@ router.get("/financeiro/sumup", exigir("financeiro:ver"), rota(async (_req, res)
 router.put("/financeiro/sumup", exigir("configuracoes:editar"), rota(async (req, res) => {
   const r = await sumupApi.salvarCredenciais(req.body || {}, req.usuario.id);
   auditar(req, "CREDENCIAIS_PAGAMENTO", "Configuracao", "sumup", { chaveTrocada: Boolean(req.body?.apiKey), merchantCode: r.merchantCode });
-  res.json(r);
+  // Se o Mercado Pago nem está configurado, a SumUp passa a ser o banco das vendas.
+  let provedor = (await config.lerGrupo("pagamentos")).provedor;
+  if (provedor !== "sumup" && !(await mp.statusCredenciais()).configurado) {
+    await config.salvarGrupo("pagamentos", { provedor: "sumup" }, req.usuario.id);
+    auditar(req, "CONFIGURACAO", "Configuracao", "pagamentos", { antes: { provedor }, depois: { provedor: "sumup" } });
+    provedor = "sumup";
+  }
+  res.json({ ...r, provedor });
 }));
 router.get("/planos", exigir("financeiro:ver"), rota(async (_req, res) => res.json(await financeiro.planos.listar(false))));
 router.post("/planos", exigir("financeiro:editar"), rota(async (req, res) => {

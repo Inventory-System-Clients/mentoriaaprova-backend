@@ -44,7 +44,7 @@ export const statusCredenciais = async () => {
 
 const chamar = async (metodo, caminho, corpo, { idempotencia } = {}) => {
   const { accessToken } = await lerCredenciais();
-  if (!accessToken) throw erroHttp(503, "Pagamentos ainda não configurados. Cadastre o Access Token do Mercado Pago em Configurações › Pagamentos.");
+  if (!accessToken) throw erroHttp(503, "O banco das vendas está como Mercado Pago, mas ele não foi configurado. Em Financeiro › Integração, escolha a SumUp como banco das vendas ou cadastre o Mercado Pago.");
   const resposta = await fetch(`${API}${caminho}`, {
     method: metodo,
     headers: {

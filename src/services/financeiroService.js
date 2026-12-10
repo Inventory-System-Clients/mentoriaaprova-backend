@@ -194,36 +194,43 @@ export const assinar = async (usuario, { planoId, forma, cupom: codigoCupom }, {
   const plano = await Plano.findByPk(dadosPlano.id);
   const aluno = await Usuario.findByPk(usuario.id);
   // Mesmo pedido nas últimas 24 h: reaproveita o link (evita duas cobranças).
-  const pendente = await Assinatura.findOne({ where: { usuarioId: aluno.id, planoId: plano.id, forma: opcao.forma, status: "pendente", valorCentavos, createdAt: { [Op.gte]: new Date(Date.now() - 24 * 3600_000) } }, order: [["id", "DESC"]] });
+  const provedor = await provedorAtual();
+  const pendente = await Assinatura.findOne({ where: { usuarioId: aluno.id, planoId: plano.id, forma: opcao.forma, provedor, status: "pendente", valorCentavos, createdAt: { [Op.gte]: new Date(Date.now() - 24 * 3600_000) } }, order: [["id", "DESC"]] });
   if (pendente?.checkoutUrl) return { assinaturaId: pendente.id, checkoutUrl: pendente.checkoutUrl };
   const vigente = await Assinatura.findOne({ where: { usuarioId: aluno.id, status: ["ativa", "atrasada"] } });
   if (vigente) throw erroHttp(409, "Já existe uma assinatura em vigor. Para trocar, fale com a equipe ou cancele a atual.");
 
-  const provedor = await provedorAtual();
   const assinatura = await Assinatura.create({
     usuarioId: aluno.id, planoId: plano.id, valorCentavos, cupomId: cupom?.id || null, status: "pendente", provedor,
     forma: opcao.forma, renovacaoAutomatica: opcao.forma === "cartao_recorrente" || plano.renovacaoAutomatica, criadaPor,
   });
   let checkoutUrl;
-  if (provedor === "sumup") {
-    const cobranca = await criarCobranca(assinatura, plano, aluno);
-    checkoutUrl = cobranca.checkoutUrl;
-    await assinatura.update({ checkoutUrl });
-  } else if (opcao.forma === "cartao_recorrente") {
-    const criada = await mp.criarAssinatura({
-      referencia: `assinatura-${assinatura.id}`,
-      email: aluno.email,
-      motivo: `Mentoria Aprova - ${plano.nome}`,
-      valorCentavos,
-      frequenciaMeses: opcao.frequenciaMeses,
-      urlRetorno: `${front()}/aluno/assinatura?retorno=1`,
-    });
-    checkoutUrl = criada.init_point;
-    await assinatura.update({ provedorId: criada.id, checkoutUrl });
-  } else {
-    const cobranca = await criarCobranca(assinatura, plano, aluno);
-    checkoutUrl = cobranca.checkoutUrl;
-    await assinatura.update({ checkoutUrl });
+  try {
+    if (provedor === "sumup") {
+      const cobranca = await criarCobranca(assinatura, plano, aluno);
+      checkoutUrl = cobranca.checkoutUrl;
+      await assinatura.update({ checkoutUrl });
+    } else if (opcao.forma === "cartao_recorrente") {
+      const criada = await mp.criarAssinatura({
+        referencia: `assinatura-${assinatura.id}`,
+        email: aluno.email,
+        motivo: `Mentoria Aprova - ${plano.nome}`,
+        valorCentavos,
+        frequenciaMeses: opcao.frequenciaMeses,
+        urlRetorno: `${front()}/aluno/assinatura?retorno=1`,
+      });
+      checkoutUrl = criada.init_point;
+      await assinatura.update({ provedorId: criada.id, checkoutUrl });
+    } else {
+      const cobranca = await criarCobranca(assinatura, plano, aluno);
+      checkoutUrl = cobranca.checkoutUrl;
+      await assinatura.update({ checkoutUrl });
+    }
+  } catch (erro) {
+    // O banco recusou: não deixa uma assinatura "aguardando pagamento" sem link.
+    await Cobranca.destroy({ where: { assinaturaId: assinatura.id } });
+    await assinatura.destroy();
+    throw erro;
   }
   if (cupom) await cupom.increment("usos");
   return { assinaturaId: assinatura.id, checkoutUrl };
@@ -233,8 +240,17 @@ export const assinar = async (usuario, { planoId, forma, cupom: codigoCupom }, {
 export const linkDePagamento = async (usuario, assinaturaId) => {
   const assinatura = await Assinatura.findOne({ where: { id: assinaturaId, ...(usuario.papel === "ALUNO" ? { usuarioId: usuario.id } : {}) } });
   if (!assinatura) throw erroHttp(404, "Assinatura não encontrada.");
-  if (assinatura.forma !== "avulso" && assinatura.provedor !== "sumup") return { checkoutUrl: assinatura.checkoutUrl, cartao: true };
   if (["cancelada", "encerrada"].includes(assinatura.status)) throw erroHttp(409, "Esta assinatura foi cancelada. Escolha um plano para assinar de novo.");
+  // Nunca paga e criada em outro banco: passa para o banco atual.
+  const atual = await provedorAtual();
+  if (assinatura.status === "pendente" && !assinatura.validoAte && assinatura.provedor !== atual) {
+    await Cobranca.update({ status: "cancelada" }, { where: { assinaturaId: assinatura.id, status: "pendente" } });
+    await assinatura.update({ provedor: atual, provedorId: null, checkoutUrl: null });
+  }
+  if (assinatura.forma !== "avulso" && assinatura.provedor !== "sumup") {
+    if (assinatura.checkoutUrl) return { checkoutUrl: assinatura.checkoutUrl, cartao: true };
+    throw erroHttp(409, "Esta assinatura não tem link de pagamento. Escolha o plano de novo para assinar.");
+  }
   const aberta = await Cobranca.findOne({ where: { assinaturaId: assinatura.id, status: "pendente" }, order: [["id", "DESC"]] });
   // SumUp: o link é nosso e não expira (Pix/boleto/cartão são gerados na hora).
   if (aberta?.checkoutUrl && (assinatura.provedor === "sumup" || !aberta.venceEm || diasEntre(aberta.venceEm, hojeISO()) <= 8)) return { checkoutUrl: aberta.checkoutUrl };
