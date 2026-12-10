@@ -141,7 +141,7 @@ const importarEstrutura = async (resumo, midias) => {
   await upsert(Mentoria, mentorias.map((m) => ({
     id: int(m.id), carreiraId: int(m.carreira_id), nome: m.nome, descricao: texto(m.descricao), imagemUrl: img(m.imagem_id), imagemVerticalUrl: img(m.imagem_vertical_id),
     banca: texto(m.banca), cargo: texto(m.cargo), nivelConcurso: texto(m.nivel_concurso), tipo: m.tipo_mentoria || "completa", status: m.status || "ativa",
-  })), { excluirDoUpdate: ["id", "createdAt", "regras", "professorId"] });
+  })), { excluirDoUpdate: ["id", "createdAt", "regras", "professorId", "videoApresentacao", "faq"] });
   await marcarRemovidos(Mentoria, mentorias.map((m) => int(m.id)));
 
   await upsert(Disciplina, disciplinas.map((d) => ({ id: int(d.id), nome: d.nome, descricao: texto(d.descricao), cor: texto(d.cor), imagemUrl: img(d.imagem_horizontal_id) || img(d.imagem_id), status: d.status || "ativo" })));
@@ -424,7 +424,9 @@ const importarVideoaulas = async (resumo) => {
     await RecursoVinculo.destroy({ where: { recursoId: { [Op.lt]: INICIO_IDS_NOVOS } }, transaction });
     await RecursoVinculo.bulkCreate(vinculos, { transaction });
   });
-  await upsert(Aula, aulas, { excluirDoUpdate: ["id", "createdAt", "duracaoSegundos"] });
+  // Aulas alteradas no painel ficam como a equipe deixou.
+  const editadas = new Set((await Aula.findAll({ where: { editadaPainel: true }, attributes: ["id"], raw: true })).map((a) => a.id));
+  await upsert(Aula, aulas.filter((a) => !editadas.has(a.id)), { excluirDoUpdate: ["id", "createdAt", "duracaoSegundos", "editadaPainel"] });
   await Aula.update({ status: "removido_legado" }, { where: { id: { [Op.lt]: INICIO_IDS_NOVOS, [Op.notIn]: aulas.map((a) => a.id).concat(0) } } });
   resumo.videoaulas = { grupos: recursos.length, aulas: aulas.length, semVideo: aulas.filter((a) => !a.videoId).length };
 };

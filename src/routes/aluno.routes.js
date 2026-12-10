@@ -7,6 +7,7 @@ import * as avaliacoes from "../services/avaliacaoService.js";
 import * as gamificacao from "../services/gamificacaoService.js";
 import * as financeiro from "../services/financeiroService.js";
 import { montarTrilha, garantirAcesso } from "../services/progressaoService.js";
+import { extrasParaAluno } from "../services/mentoriaAdminService.js";
 import { Usuario, Notificacao, QuestaoReporte, AvaliacaoQuestao } from "../models/index.js";
 import { somenteDigitos } from "../utils/http.js";
 
@@ -25,6 +26,10 @@ router.get("/mentorias", rota(async (req, res) => res.json(await aluno.mentorias
 router.get("/mentorias/:id", rota(async (req, res) => {
   await garantirAcesso(req.usuario, id(req.params.id));
   res.json(await montarTrilha(req.usuario.id, id(req.params.id)));
+}));
+router.get("/mentorias/:id/extras", rota(async (req, res) => {
+  await garantirAcesso(req.usuario, id(req.params.id));
+  res.json(await extrasParaAluno(id(req.params.id)));
 }));
 router.get("/mentorias/:id/aulas", rota(async (req, res) => res.json(await aluno.aulasDaEtapa(req.usuario, { mentoriaId: id(req.params.id), metaId: req.query.metaId ? id(req.query.metaId) : null, disciplinaId: req.query.disciplinaId ? id(req.query.disciplinaId) : null }))));
 router.get("/aulas-gravadas", rota(async (req, res) => res.json(await aluno.aulasGravadas(req.usuario))));

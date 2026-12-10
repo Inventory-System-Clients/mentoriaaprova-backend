@@ -1,7 +1,7 @@
 import { Usuario, ObservacaoAluno, Notificacao } from "./usuario.js";
 import {
   Carreira, Mentoria, Disciplina, Conteudo, DisciplinaConteudo, Meta, MetaDisciplina, MetaDisciplinaConteudo,
-  Ciclo, CicloConteudo, Matricula, ProgressoCiclo, Recurso, RecursoVinculo, Aula, VideoProgresso, AnotacaoAula,
+  Ciclo, CicloConteudo, Matricula, ProgressoCiclo, Recurso, RecursoVinculo, Aula, VideoProgresso, AnotacaoAula, AulaAoVivo,
 } from "./pedagogico.js";
 import { Banca, Orgao, Questao, Avaliacao, AvaliacaoQuestao, QuestaoReporte } from "./avaliacao.js";
 import { Configuracao, LogAuditoria, SincronizacaoLegado, XpEvento, ConquistaUsuario } from "./sistema.js";
@@ -46,6 +46,7 @@ ProgressoCiclo.belongsTo(Usuario, { foreignKey: "usuarioId", ...sem });
 Recurso.hasMany(Aula, { foreignKey: "recursoId", ...sem });
 Aula.belongsTo(Recurso, { foreignKey: "recursoId", ...sem });
 Recurso.hasMany(RecursoVinculo, { foreignKey: "recursoId", as: "vinculos", ...sem });
+Mentoria.hasMany(AulaAoVivo, { foreignKey: "mentoriaId", ...sem });
 
 Questao.belongsTo(Conteudo, { foreignKey: "conteudoId", ...sem });
 Questao.belongsTo(Disciplina, { foreignKey: "disciplinaId", ...sem });
@@ -69,7 +70,7 @@ Pagamento.belongsTo(Usuario, { foreignKey: "usuarioId", ...sem });
 export {
   Usuario, ObservacaoAluno, Notificacao,
   Carreira, Mentoria, Disciplina, Conteudo, DisciplinaConteudo, Meta, MetaDisciplina, MetaDisciplinaConteudo,
-  Ciclo, CicloConteudo, Matricula, ProgressoCiclo, Recurso, RecursoVinculo, Aula, VideoProgresso, AnotacaoAula,
+  Ciclo, CicloConteudo, Matricula, ProgressoCiclo, Recurso, RecursoVinculo, Aula, VideoProgresso, AnotacaoAula, AulaAoVivo,
   Banca, Orgao, Questao, Avaliacao, AvaliacaoQuestao, QuestaoReporte,
   Configuracao, LogAuditoria, SincronizacaoLegado, XpEvento, ConquistaUsuario,
   Plano, Cupom, Assinatura, Pagamento, WebhookEvento,

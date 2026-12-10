@@ -4,6 +4,7 @@ import { rota, erroHttp, paginacao, respostaPaginada } from "../utils/http.js";
 import { autenticar, exigir, somenteEquipe } from "../middlewares/auth.js";
 import * as admin from "../services/adminService.js";
 import * as config from "../services/configuracaoService.js";
+import * as mentoriaAdmin from "../services/mentoriaAdminService.js";
 import * as financeiro from "../services/financeiroService.js";
 import * as mp from "../services/pagamentos/mercadoPago.js";
 import { sincronizar, sincronizacaoEmAndamento } from "../services/legado/importador.js";
@@ -80,6 +81,37 @@ router.put("/mentorias/:id/regras", exigir("mentorias:editar"), rota(async (req,
   await mentoria.update({ regras });
   auditar(req, "REGRAS_MENTORIA", "Mentoria", mentoria.id, { antes, depois: regras });
   res.json(mentoria);
+}));
+
+router.get("/mentorias/:id", exigir("mentorias:ver"), rota(async (req, res) => res.json(await mentoriaAdmin.detalhe(id(req.params.id)))));
+router.put("/mentorias/:id/apresentacao", exigir("mentorias:editar"), rota(async (req, res) => {
+  const m = await mentoriaAdmin.salvarApresentacao(id(req.params.id), req.body);
+  auditar(req, "APRESENTACAO_MENTORIA", "Mentoria", m.id, { video: m.videoApresentacao, perguntas: (m.faq || []).length });
+  res.json({ ok: true, videoApresentacao: m.videoApresentacao });
+}));
+router.get("/mentorias/:id/estrutura", exigir("mentorias:ver"), rota(async (req, res) => res.json(await mentoriaAdmin.estrutura(id(req.params.id)))));
+router.get("/mentorias/:id/videoaulas", exigir("mentorias:ver"), rota(async (req, res) => res.json(await mentoriaAdmin.videoaulas(id(req.params.id)))));
+router.get("/mentorias/:id/desempenho", exigir("relatorios:ver"), rota(async (req, res) => res.json(await mentoriaAdmin.desempenho(id(req.params.id)))));
+router.put("/aulas/:id", exigir("mentorias:editar"), rota(async (req, res) => {
+  const { aula, antes } = await mentoriaAdmin.editarAula(id(req.params.id), req.body);
+  auditar(req, "EDITAR_AULA", "Aula", aula.id, { antes, depois: { titulo: aula.titulo, videoId: aula.videoId } });
+  res.json(aula);
+}));
+router.get("/mentorias/:id/ao-vivo", exigir("mentorias:ver"), rota(async (req, res) => res.json(await mentoriaAdmin.aoVivo.listar(id(req.params.id)))));
+router.post("/mentorias/:id/ao-vivo", exigir("mentorias:editar"), rota(async (req, res) => {
+  const a = await mentoriaAdmin.aoVivo.criar(id(req.params.id), req.body);
+  auditar(req, "CRIAR_AULA_AO_VIVO", "AulaAoVivo", a.id, { mentoriaId: a.mentoriaId, titulo: a.titulo });
+  res.status(201).json(a);
+}));
+router.put("/mentorias/:id/ao-vivo/:aoVivoId", exigir("mentorias:editar"), rota(async (req, res) => {
+  const a = await mentoriaAdmin.aoVivo.editar(id(req.params.id), id(req.params.aoVivoId), req.body);
+  auditar(req, "EDITAR_AULA_AO_VIVO", "AulaAoVivo", a.id, { titulo: a.titulo });
+  res.json(a);
+}));
+router.delete("/mentorias/:id/ao-vivo/:aoVivoId", exigir("mentorias:editar"), rota(async (req, res) => {
+  const a = await mentoriaAdmin.aoVivo.remover(id(req.params.id), id(req.params.aoVivoId));
+  auditar(req, "REMOVER_AULA_AO_VIVO", "AulaAoVivo", a.id, { titulo: a.titulo });
+  res.json({ ok: true });
 }));
 
 // ------------------------------------------------------------- configurações

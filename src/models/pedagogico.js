@@ -34,6 +34,10 @@ export const Mentoria = sequelize.define(
     // Regras próprias desta mentoria; o que faltar vem da configuração global "progressao".
     regras: { type: DataTypes.JSONB, allowNull: false, defaultValue: {} },
     professorId: DataTypes.INTEGER,
+    // Editados só no painel novo (a sincronização não toca): vídeo de
+    // apresentação (id do YouTube) e dúvidas frequentes [{ pergunta, resposta }].
+    videoApresentacao: DataTypes.STRING(120),
+    faq: { type: DataTypes.JSONB, allowNull: false, defaultValue: [] },
   },
   { tableName: "mentorias", name: { singular: "Mentoria", plural: "Mentorias" }, indexes: [{ fields: ["status"] }, { fields: ["carreira_id"] }] },
 );
@@ -174,6 +178,8 @@ export const Aula = sequelize.define(
     ordem: { type: DataTypes.INTEGER, defaultValue: 0 },
     materiais: { type: DataTypes.JSONB, allowNull: false, defaultValue: [] },
     legadoPrestoId: DataTypes.INTEGER,
+    // Alterada no painel: a sincronização com o sistema antigo deixa de sobrescrever.
+    editadaPainel: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     status: status(),
   },
   { tableName: "aulas", indexes: [{ fields: ["recurso_id", "ordem"] }, { fields: ["video_id"] }] },
@@ -200,4 +206,21 @@ export const AnotacaoAula = sequelize.define(
   "AnotacaoAula",
   { id, usuarioId: { type: DataTypes.INTEGER, allowNull: false }, aulaId: { type: DataTypes.INTEGER, allowNull: false }, texto: { type: DataTypes.TEXT, allowNull: false }, segundo: DataTypes.INTEGER },
   { tableName: "anotacoes_aula", indexes: [{ fields: ["usuario_id", "aula_id"] }] },
+);
+
+// Aula ao vivo publicada pela equipe para uma mentoria: link da transmissão
+// (YouTube, Meet...) e, depois, a gravação. Só existe na plataforma nova.
+export const AulaAoVivo = sequelize.define(
+  "AulaAoVivo",
+  {
+    id,
+    mentoriaId: { type: DataTypes.INTEGER, allowNull: false },
+    titulo: { type: DataTypes.STRING(255), allowNull: false },
+    descricao: DataTypes.TEXT,
+    inicioEm: { type: DataTypes.DATE, allowNull: false },
+    linkTransmissao: DataTypes.STRING(500),
+    gravacaoVideoId: DataTypes.STRING(120),
+    status: status(),
+  },
+  { tableName: "aulas_ao_vivo", name: { singular: "AulaAoVivo", plural: "AulasAoVivo" }, indexes: [{ fields: ["mentoria_id", "inicio_em"] }] },
 );
