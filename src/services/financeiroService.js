@@ -1,7 +1,9 @@
+import crypto from "crypto";
 import { Op } from "sequelize";
 import { sequelize } from "../database/connection.js";
 import { Plano, Cupom, Assinatura, Pagamento, WebhookEvento, Matricula, Mentoria, Usuario, Notificacao, Cobranca } from "../models/index.js";
 import * as mp from "./pagamentos/mercadoPago.js";
+import * as sumup from "./pagamentos/sumup.js";
 import { somarMeses, somarDias, inicioDoNovoPeriodo, fimDoAcesso, situacao, diasEntre } from "./pagamentos/periodos.js";
 import { lerGrupo } from "./configuracaoService.js";
 import { erroHttp, paginacao, respostaPaginada } from "../utils/http.js";
@@ -24,6 +26,9 @@ import { avisarCobranca } from "./whatsapp/fila.js";
 const front = () => (env.frontendUrls[0] || "").replace(/\/$/, "");
 const dataBR = (iso) => (iso ? iso.split("-").reverse().join("/") : "");
 const reais = (c) => (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+// Banco das vendas novas (Financeiro › Integração).
+export const provedorAtual = async () => (await lerGrupo("pagamentos")).provedor;
+export const linkPublico = (cobranca) => `${front()}/pagar/${cobranca.codigo}`;
 const configCobranca = async () => {
   const c = await lerGrupo("cobranca");
   return { tolerancia: c.bloquearAcessoInadimplente ? c.diasToleranciaInadimplencia : 3650, diasAviso: c.diasAvisoVencimento };
@@ -152,11 +157,20 @@ export const simular = async (planoId, codigoCupom, forma) => {
 // ------------------------------------------------------------- cobranças
 
 // Cria uma cobrança avulsa (preferência do Checkout Pro) para a assinatura.
-const criarCobranca = async (assinatura, plano, usuario, { renovacao = false, venceEm = null } = {}) => {
+export const criarCobranca = async (assinatura, plano, usuario, { renovacao = false, venceEm = null } = {}) => {
+  const recorrente = assinatura.forma === "cartao_recorrente";
+  const meses = recorrente ? plano.recorrenteFrequenciaMeses : plano.periodoMeses;
   const cobranca = await Cobranca.create({
     assinaturaId: assinatura.id, usuarioId: usuario.id, valorCentavos: assinatura.valorCentavos, renovacao, venceEm,
-    descricao: `${plano.nome} · ${plano.periodoMeses === 12 ? "1 ano" : plano.periodoMeses === 1 ? "1 mês" : `${plano.periodoMeses} meses`} de acesso${renovacao ? " (renovação)" : ""}`,
+    provedor: assinatura.provedor, codigo: crypto.randomBytes(18).toString("base64url"), salvarCartao: recorrente,
+    descricao: `${plano.nome} · ${recorrente ? "mensalidade no cartão" : `${meses === 12 ? "1 ano" : meses === 1 ? "1 mês" : `${meses} meses`} de acesso`}${renovacao ? " (renovação)" : ""}`,
   });
+  // SumUp: a cobrança é paga na nossa página /pagar/:codigo (Pix, boleto ou
+  // cartão gerados na hora). O link vale até ser paga.
+  if (assinatura.provedor === "sumup") {
+    await cobranca.update({ checkoutUrl: linkPublico(cobranca) });
+    return cobranca;
+  }
   // Pix e boleto ficam válidos até alguns dias depois do vencimento (cobre a tolerância).
   const limite = venceEm ? new Date(`${somarDias(venceEm, 10)}T23:59:00-03:00`) : new Date(Date.now() + 7 * 86_400_000);
   const pref = await mp.criarPreferencia({
@@ -185,12 +199,17 @@ export const assinar = async (usuario, { planoId, forma, cupom: codigoCupom }, {
   const vigente = await Assinatura.findOne({ where: { usuarioId: aluno.id, status: ["ativa", "atrasada"] } });
   if (vigente) throw erroHttp(409, "Já existe uma assinatura em vigor. Para trocar, fale com a equipe ou cancele a atual.");
 
+  const provedor = await provedorAtual();
   const assinatura = await Assinatura.create({
-    usuarioId: aluno.id, planoId: plano.id, valorCentavos, cupomId: cupom?.id || null, status: "pendente", provedor: "mercadopago",
+    usuarioId: aluno.id, planoId: plano.id, valorCentavos, cupomId: cupom?.id || null, status: "pendente", provedor,
     forma: opcao.forma, renovacaoAutomatica: opcao.forma === "cartao_recorrente" || plano.renovacaoAutomatica, criadaPor,
   });
   let checkoutUrl;
-  if (opcao.forma === "cartao_recorrente") {
+  if (provedor === "sumup") {
+    const cobranca = await criarCobranca(assinatura, plano, aluno);
+    checkoutUrl = cobranca.checkoutUrl;
+    await assinatura.update({ checkoutUrl });
+  } else if (opcao.forma === "cartao_recorrente") {
     const criada = await mp.criarAssinatura({
       referencia: `assinatura-${assinatura.id}`,
       email: aluno.email,
@@ -214,10 +233,11 @@ export const assinar = async (usuario, { planoId, forma, cupom: codigoCupom }, {
 export const linkDePagamento = async (usuario, assinaturaId) => {
   const assinatura = await Assinatura.findOne({ where: { id: assinaturaId, ...(usuario.papel === "ALUNO" ? { usuarioId: usuario.id } : {}) } });
   if (!assinatura) throw erroHttp(404, "Assinatura não encontrada.");
-  if (assinatura.forma !== "avulso") return { checkoutUrl: assinatura.checkoutUrl, cartao: true };
+  if (assinatura.forma !== "avulso" && assinatura.provedor !== "sumup") return { checkoutUrl: assinatura.checkoutUrl, cartao: true };
   if (["cancelada", "encerrada"].includes(assinatura.status)) throw erroHttp(409, "Esta assinatura foi cancelada. Escolha um plano para assinar de novo.");
   const aberta = await Cobranca.findOne({ where: { assinaturaId: assinatura.id, status: "pendente" }, order: [["id", "DESC"]] });
-  if (aberta?.checkoutUrl && (!aberta.venceEm || diasEntre(aberta.venceEm, hojeISO()) <= 8)) return { checkoutUrl: aberta.checkoutUrl };
+  // SumUp: o link é nosso e não expira (Pix/boleto/cartão são gerados na hora).
+  if (aberta?.checkoutUrl && (assinatura.provedor === "sumup" || !aberta.venceEm || diasEntre(aberta.venceEm, hojeISO()) <= 8)) return { checkoutUrl: aberta.checkoutUrl };
   if (aberta) await aberta.update({ status: "expirada" });
   const plano = await Plano.findByPk(assinatura.planoId);
   const aluno = await Usuario.findByPk(assinatura.usuarioId);
@@ -307,8 +327,10 @@ const gravarPagamento = async (remoto, assinatura, transaction) => {
 
 const ESTORNO = ["refunded", "charged_back"];
 
-// Pagamento de cobrança avulsa (Pix, boleto ou cartão no Checkout Pro).
-const registrarPagamentoAvulso = async (remoto, cobrancaId) => {
+// Pagamento de uma cobrança (Checkout Pro do Mercado Pago ou SumUp).
+// "remoto" no formato { id, status: approved|rejected|refunded|charged_back,
+// transaction_amount, payment_type_id, date_approved }.
+export const registrarPagamentoAvulso = async (remoto, cobrancaId) => {
   const cobranca = await Cobranca.findByPk(cobrancaId);
   if (!cobranca) return { ignorado: "cobrança desconhecida" };
   const assinatura = await Assinatura.findByPk(cobranca.assinaturaId);
@@ -318,7 +340,8 @@ const registrarPagamentoAvulso = async (remoto, cobrancaId) => {
     const { pagamento, mudou } = await gravarPagamento(remoto, assinatura, transaction);
     if (!mudou) return { pagamentoId: pagamento.id, semMudanca: true };
     if (remoto.status === "approved" && cobranca.status !== "paga") {
-      const { inicio, fim } = await confirmarPeriodo(assinatura, plano.periodoMeses, transaction);
+      const meses = assinatura.forma === "cartao_recorrente" ? plano.recorrenteFrequenciaMeses : plano.periodoMeses;
+      const { inicio, fim } = await confirmarPeriodo(assinatura, meses, transaction);
       await cobranca.update({ status: "paga", pagaEm: new Date(), pagamentoId: String(remoto.id), periodoInicio: inicio, periodoFim: fim }, { transaction });
       // Outras cobranças abertas da mesma assinatura perdem o sentido.
       await Cobranca.update({ status: "cancelada" }, { where: { assinaturaId: assinatura.id, status: "pendente", id: { [Op.ne]: cobranca.id } }, transaction });
@@ -452,7 +475,7 @@ export const rotinaCobranca = async () => {
 
       if (novo === "atrasada" && !avisos[`atraso:${a.validoAte}`]) {
         const limite = dataBR(somarDias(a.validoAte, tolerancia));
-        const link = a.forma === "avulso" ? (await Cobranca.findOne({ where: { assinaturaId: a.id, status: "pendente" }, order: [["id", "DESC"]] }))?.checkoutUrl : null;
+        const link = a.forma === "avulso" || a.provedor === "sumup" ? (await Cobranca.findOne({ where: { assinaturaId: a.id, status: "pendente" }, order: [["id", "DESC"]] }))?.checkoutUrl : null;
         await notificar(a.usuarioId, "Pagamento em atraso", `Seu acesso venceu em ${dataBR(a.validoAte)}. Pague até ${limite} para não ser bloqueado.`);
         await avisarCobranca(a.usuarioId, a.forma === "avulso" ? "cobranca_atraso" : "cobranca_atraso_cartao", { fim: dataBR(a.validoAte), limite, link, referencia: `${a.id}:atraso:${a.validoAte}` });
         avisos[`atraso:${a.validoAte}`] = hoje;
@@ -467,8 +490,11 @@ export const rotinaCobranca = async () => {
       if (novo === "encerrada" && a.status !== "encerrada") resumo.encerradas++;
       if (novo !== a.status || JSON.stringify(avisos) !== JSON.stringify(a.avisos || {})) await a.update({ status: novo, avisos });
     }
-    // Cobranças abertas muito antigas: o link do Mercado Pago já expirou.
-    await Cobranca.update({ status: "expirada" }, { where: { status: "pendente", createdAt: { [Op.lt]: new Date(Date.now() - 20 * 86_400_000) } } });
+    // Cobranças abertas muito antigas do Mercado Pago: o link de lá já expirou.
+    await Cobranca.update({ status: "expirada" }, { where: { status: "pendente", provedor: "mercadopago", createdAt: { [Op.lt]: new Date(Date.now() - 20 * 86_400_000) } } });
+    // SumUp: mensalidades no cartão salvo e conferência de pagamentos.
+    const { rotinaSumup } = await import("./pagamentos/cobrancaSumup.js");
+    Object.assign(resumo, await rotinaSumup());
     return resumo;
   } finally {
     rodandoRotina = false;
@@ -487,7 +513,12 @@ export const cancelar = async (usuario, assinaturaId) => {
   const assinatura = await Assinatura.findOne({ where: { id: assinaturaId, ...(usuario.papel === "ALUNO" ? { usuarioId: usuario.id } : {}) } });
   if (!assinatura) throw erroHttp(404, "Assinatura não encontrada.");
   if (["cancelada", "encerrada"].includes(assinatura.status)) return assinatura;
-  if (assinatura.forma === "cartao_recorrente" && assinatura.provedorId) {
+  if (assinatura.provedor === "sumup" && assinatura.cartaoToken && assinatura.clienteProvedorId) {
+    // Tira o cartão salvo da SumUp (melhor esforço); a recorrência é nossa.
+    await sumup.removerCartao(assinatura.clienteProvedorId, assinatura.cartaoToken).catch((e) => console.error("[sumup] remover cartão:", e.message));
+    await assinatura.update({ cartaoToken: null });
+  }
+  if (assinatura.provedor !== "sumup" && assinatura.forma === "cartao_recorrente" && assinatura.provedorId) {
     await mp.cancelarAssinatura(assinatura.provedorId);
     await sincronizarAssinatura(assinatura.provedorId);
     return assinatura.reload();

@@ -48,6 +48,11 @@ export const env = {
     intervaloMin: Number(process.env.LEGADO_SYNC_MINUTOS ?? 30),
   },
 
+  sumup: {
+    apiKey: process.env.SUMUP_API_KEY || "",
+    merchantCode: process.env.SUMUP_MERCHANT_CODE || "",
+  },
+
   mercadoPago: {
     accessToken: process.env.MP_ACCESS_TOKEN || "",
     webhookSecret: process.env.MP_WEBHOOK_SECRET || "",

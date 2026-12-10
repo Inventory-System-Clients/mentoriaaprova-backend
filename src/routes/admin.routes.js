@@ -11,6 +11,7 @@ import { daEquipe as duvidas } from "../services/duvidaService.js";
 import { rankingDaMentoria } from "../services/rankingMentoriaService.js";
 import * as financeiro from "../services/financeiroService.js";
 import * as mp from "../services/pagamentos/mercadoPago.js";
+import * as sumupApi from "../services/pagamentos/sumup.js";
 import { sincronizar, sincronizacaoEmAndamento } from "../services/legado/importador.js";
 import { legadoConfigurado } from "../services/legado/cliente.js";
 import { auditar } from "../services/auditoriaService.js";
@@ -171,6 +172,12 @@ router.get("/financeiro/credenciais", exigir("financeiro:ver"), rota(async (_req
 router.put("/financeiro/credenciais", exigir("configuracoes:editar"), rota(async (req, res) => {
   const r = await mp.salvarCredenciais(req.body || {}, req.usuario.id);
   auditar(req, "CREDENCIAIS_PAGAMENTO", "Configuracao", "mercadopago", { accessTokenTrocado: Boolean(req.body?.accessToken), segredoTrocado: Boolean(req.body?.webhookSecret) });
+  res.json(r);
+}));
+router.get("/financeiro/sumup", exigir("financeiro:ver"), rota(async (_req, res) => res.json({ ...(await sumupApi.statusCredenciais()), webhookUrl: `${env.publicApiUrl || ""}/api/webhooks/sumup`, provedor: (await config.lerGrupo("pagamentos")).provedor })));
+router.put("/financeiro/sumup", exigir("configuracoes:editar"), rota(async (req, res) => {
+  const r = await sumupApi.salvarCredenciais(req.body || {}, req.usuario.id);
+  auditar(req, "CREDENCIAIS_PAGAMENTO", "Configuracao", "sumup", { chaveTrocada: Boolean(req.body?.apiKey), merchantCode: r.merchantCode });
   res.json(r);
 }));
 router.get("/planos", exigir("financeiro:ver"), rota(async (_req, res) => res.json(await financeiro.planos.listar(false))));

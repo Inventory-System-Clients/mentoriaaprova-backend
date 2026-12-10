@@ -75,6 +75,10 @@ export const Assinatura = sequelize.define(
     criadaPor: DataTypes.INTEGER,
     // Avisos de cobrança já enviados ("atraso:2027-01-10" → data), para não repetir.
     avisos: { type: DataTypes.JSONB, allowNull: false, defaultValue: {} },
+    // SumUp (cartão recorrente): cliente e cartão salvo, cobrado pelo nosso sistema.
+    clienteProvedorId: DataTypes.STRING(80),
+    cartaoToken: DataTypes.STRING(200),
+    ultimaTentativaCartao: DataTypes.DATEONLY,
   },
   { tableName: "assinaturas", indexes: [{ fields: ["usuario_id"] }, { fields: ["status"] }] },
 );
@@ -117,6 +121,14 @@ export const Cobranca = sequelize.define(
     periodoInicio: DataTypes.DATEONLY,
     periodoFim: DataTypes.DATEONLY,
     renovacao: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    // SumUp: link público /pagar/:codigo, tentativas (um checkout por tentativa),
+    // Pix/boleto gerados e se esta cobrança guarda o cartão (recorrência).
+    codigo: { type: DataTypes.STRING(40), unique: true },
+    provedor: { type: DataTypes.STRING(20), allowNull: false, defaultValue: "mercadopago" },
+    tentativas: { type: DataTypes.JSONB, allowNull: false, defaultValue: [] },
+    pix: DataTypes.JSONB,
+    boleto: DataTypes.JSONB,
+    salvarCartao: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   },
   { tableName: "cobrancas", indexes: [{ fields: ["assinatura_id", "status"] }, { fields: ["usuario_id"] }, { fields: ["status", "vence_em"] }] },
 );

@@ -106,7 +106,7 @@ export const dentroDaJanela = (agora, horaInicio, horaFim) => {
 // Avisos de cobrança (transacionais: saem mesmo para quem desligou o mascote).
 export const textoCobranca = (tipo, { nome, fim, limite, valor, link, linkSite }) => {
   const n = nome || "tudo bem";
-  const pagar = link ? `\n\nPague por aqui (Pix, boleto ou cartão): ${link}` : linkSite ? `\n\nVeja em: ${linkSite}` : "";
+  const pagar = link ? `\n\nPague por aqui: ${link}` : linkSite ? `\n\nVeja em: ${linkSite}` : "";
   switch (tipo) {
     case "cobranca_renovacao":
       return `Oi, ${n}! Aqui é o Aprovinho, da Mentoria Aprova. Seu acesso vai até ${fim}. Para continuar estudando sem interrupção, já deixei sua renovação pronta: ${valor}.${pagar}`;

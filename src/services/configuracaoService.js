@@ -88,6 +88,9 @@ const ranking = z.object({
   limiteResumos: z.number().int().min(0).max(1000),
 });
 
+// Banco que recebe as vendas novas (assinaturas antigas seguem no banco delas).
+const pagamentos = z.object({ provedor: z.enum(["mercadopago", "sumup"]) });
+
 export const GRUPOS = {
   progressao: {
     schema: progressao,
@@ -125,6 +128,7 @@ export const GRUPOS = {
     schema: cobranca,
     padrao: { diasAvisoVencimento: 5, diasToleranciaInadimplencia: 2, bloquearAcessoInadimplente: true, tentativasRecobranca: 3, intervaloRecobrancaDias: 2 },
   },
+  pagamentos: { schema: pagamentos, padrao: { provedor: "mercadopago" } },
   whatsapp: {
     schema: whatsapp,
     padrao: {
