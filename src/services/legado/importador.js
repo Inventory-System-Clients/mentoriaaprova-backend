@@ -178,8 +178,29 @@ const importarEstrutura = async (resumo, midias) => {
   })), { excluirDoUpdate: ["id", "createdAt", "percentualMinimo", "maxTentativas"] });
   await marcarRemovidos(Ciclo, ciclos.map((c) => int(c.id)));
 
+  // Conteúdos de cada ciclo: a tabela não tem status e vem inteira. Quando o
+  // antigo reorganiza um ciclo, o mesmo par (ciclo, conteúdo) volta com outro
+  // id e esbarrava na chave única daqui, derrubando a sincronização. Então a
+  // cópia local espelha a lista: some o que saiu de lá, entra o que chegou.
   const cc = await lerTudo("ma_ciclo_conteudos");
-  await upsert(CicloConteudo, cc.map((r) => ({ id: int(r.id), cicloId: int(r.ciclo_id), conteudoId: int(r.conteudo_id), disciplinaId: int(r.disciplina_id), quantidadeQuestoes: intOuZero(r.quantidade_questoes), ordem: intOuZero(r.ordem) })));
+  const porPar = new Map();
+  for (const r of cc) {
+    const linha = { id: int(r.id), cicloId: int(r.ciclo_id), conteudoId: int(r.conteudo_id), disciplinaId: int(r.disciplina_id), quantidadeQuestoes: intOuZero(r.quantidade_questoes), ordem: intOuZero(r.ordem) };
+    if (!linha.id || !linha.cicloId || !linha.conteudoId) continue;
+    const par = `${linha.cicloId}:${linha.conteudoId}`;
+    if (!porPar.has(par) || porPar.get(par).id < linha.id) porPar.set(par, linha);
+  }
+  const ccLinhas = [...porPar.values()];
+  if (ccLinhas.length) {
+    await sequelize.transaction(async (transaction) => {
+      await CicloConteudo.destroy({ where: { id: { [Op.lt]: INICIO_IDS_NOVOS, [Op.notIn]: ccLinhas.map((l) => l.id) } }, transaction });
+      for (let i = 0; i < ccLinhas.length; i += LOTE) {
+        await CicloConteudo.bulkCreate(ccLinhas.slice(i, i + LOTE), {
+          updateOnDuplicate: ["cicloId", "conteudoId", "disciplinaId", "quantidadeQuestoes", "ordem", "updatedAt"], validate: false, hooks: false, transaction,
+        });
+      }
+    });
+  }
 
   resumo.estrutura = { carreiras: carreiras.length, mentorias: mentorias.length, disciplinas: disciplinas.length, conteudos: conteudos.length, metas: metas.length, ciclos: ciclos.length };
 };
@@ -203,9 +224,16 @@ const importarMatriculas = async (resumo, mapaAlunoId) => {
       createdAt: data(m.created_at) || new Date(),
     }))
     .filter((m) => m.usuarioId && m.mentoriaId);
-  await upsert(Matricula, linhas, { excluirDoUpdate: ["id", "createdAt", "assinaturaId"] });
-  await marcarRemovidos(Matricula, linhas.map((m) => m.id));
-  resumo.matriculas = linhas.length;
+  // Matrícula ligada a uma assinatura da plataforma nova passa a ser
+  // controlada pelo pagamento: o sistema antigo não altera mais status nem
+  // datas dela (senão o aluno pagava e perdia o acesso na sincronização
+  // seguinte, se lá a matrícula estivesse vencida).
+  const daAssinatura = new Set((await Matricula.findAll({ where: { assinaturaId: { [Op.ne]: null } }, attributes: ["id"], raw: true })).map((m) => m.id));
+  const doLegado = linhas.filter((m) => !daAssinatura.has(m.id));
+  await upsert(Matricula, doLegado, { excluirDoUpdate: ["id", "createdAt", "assinaturaId"] });
+  await marcarRemovidos(Matricula, [...linhas.map((m) => m.id), ...daAssinatura]);
+  resumo.matriculas = doLegado.length;
+  resumo.matriculasDeAssinatura = linhas.length - doLegado.length;
 };
 
 // ------------------------------------------------------------- questões
