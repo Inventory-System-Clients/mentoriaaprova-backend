@@ -1,4 +1,5 @@
 import { env } from "./config/env.js";
+import { cofreValido } from "./utils/cofre.js";
 import { criarApp } from "./app.js";
 import { migrar } from "./database/migrate.js";
 import { sincronizar } from "./services/legado/importador.js";
@@ -24,6 +25,7 @@ const iniciarSincronizacaoLegado = () => {
 };
 
 const iniciar = async () => {
+  if (!cofreValido()) console.error("[cofre] COFRE_CHAVE inválida (precisa ter 32 bytes em base64): não será possível salvar credenciais de pagamento e WhatsApp.");
   await migrar();
   const app = criarApp();
   app.listen(env.porta, () => console.log(`[api] Mentoria Aprova ouvindo na porta ${env.porta}`));
