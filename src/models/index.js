@@ -4,7 +4,7 @@ import {
   Ciclo, CicloConteudo, Matricula, ProgressoCiclo, Recurso, RecursoVinculo, Aula, VideoProgresso, AnotacaoAula, AulaAoVivo,
 } from "./pedagogico.js";
 import { Banca, Orgao, Questao, Avaliacao, AvaliacaoQuestao, QuestaoReporte } from "./avaliacao.js";
-import { Configuracao, LogAuditoria, SincronizacaoLegado, XpEvento, ConquistaUsuario } from "./sistema.js";
+import { Configuracao, LogAuditoria, SincronizacaoLegado, XpEvento, ConquistaUsuario, VisitaDia } from "./sistema.js";
 import { Plano, Cupom, Assinatura, Pagamento, WebhookEvento } from "./financeiro.js";
 
 // Sem FOREIGN KEY no banco (constraints: false): os dados chegam do sistema
@@ -72,6 +72,6 @@ export {
   Carreira, Mentoria, Disciplina, Conteudo, DisciplinaConteudo, Meta, MetaDisciplina, MetaDisciplinaConteudo,
   Ciclo, CicloConteudo, Matricula, ProgressoCiclo, Recurso, RecursoVinculo, Aula, VideoProgresso, AnotacaoAula, AulaAoVivo,
   Banca, Orgao, Questao, Avaliacao, AvaliacaoQuestao, QuestaoReporte,
-  Configuracao, LogAuditoria, SincronizacaoLegado, XpEvento, ConquistaUsuario,
+  Configuracao, LogAuditoria, SincronizacaoLegado, XpEvento, ConquistaUsuario, VisitaDia,
   Plano, Cupom, Assinatura, Pagamento, WebhookEvento,
 };

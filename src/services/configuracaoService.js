@@ -39,6 +39,8 @@ const gamificacao = z.object({
   metaDiariaQuestoes: z.number().int().min(0).max(1000),
   rankingAtivo: z.boolean(),
   rankingMostrarNomeCompleto: z.boolean(),
+  mascoteAtivo: z.boolean(),
+  mascoteDiasSaudade: z.number().int().min(1).max(60),
 });
 
 const cobranca = z.object({
@@ -86,6 +88,8 @@ export const GRUPOS = {
       metaDiariaQuestoes: 20,
       rankingAtivo: true,
       rankingMostrarNomeCompleto: false,
+      mascoteAtivo: true,
+      mascoteDiasSaudade: 3,
     },
   },
   cobranca: {

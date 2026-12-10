@@ -36,3 +36,11 @@ export const ConquistaUsuario = sequelize.define(
   { id, usuarioId: { type: DataTypes.INTEGER, allowNull: false }, codigo: { type: DataTypes.STRING(60), allowNull: false }, vistaEm: DataTypes.DATE },
   { tableName: "conquistas_usuario", updatedAt: false, indexes: [{ unique: true, fields: ["usuario_id", "codigo"] }] },
 );
+
+// Um registro por aluno por dia em que abriu a plataforma (o mascote usa
+// para saber se o aluno tem aparecido, mesmo sem login novo).
+export const VisitaDia = sequelize.define(
+  "VisitaDia",
+  { id, usuarioId: { type: DataTypes.INTEGER, allowNull: false }, dia: { type: DataTypes.DATEONLY, allowNull: false } },
+  { tableName: "visitas_dia", updatedAt: false, indexes: [{ unique: true, fields: ["usuario_id", "dia"] }] },
+);

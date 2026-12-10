@@ -8,6 +8,7 @@ import * as gamificacao from "../services/gamificacaoService.js";
 import * as financeiro from "../services/financeiroService.js";
 import { montarTrilha, garantirAcesso } from "../services/progressaoService.js";
 import { extrasParaAluno } from "../services/mentoriaAdminService.js";
+import { estadoDoMascote } from "../services/mascoteService.js";
 import { Usuario, Notificacao, QuestaoReporte, AvaliacaoQuestao } from "../models/index.js";
 import { somenteDigitos } from "../utils/http.js";
 
@@ -21,6 +22,7 @@ const id = (v) => {
   return n;
 };
 
+router.get("/mascote", rota(async (req, res) => res.json(await estadoDoMascote(req.usuario))));
 router.get("/inicio", rota(async (req, res) => res.json(await aluno.painelInicial(req.usuario))));
 router.get("/mentorias", rota(async (req, res) => res.json(await aluno.mentoriasDoAluno(req.usuario.id))));
 router.get("/mentorias/:id", rota(async (req, res) => {
