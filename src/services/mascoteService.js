@@ -5,6 +5,7 @@ import { resumo as resumoGamificacao } from "./gamificacaoService.js";
 import { mentoriasDoAluno } from "./alunoService.js";
 import { hojeISO } from "./progressaoService.js";
 import { calcularHumor } from "./mascote/humor.js";
+import { primeiroNome } from "./whatsapp/mensagens.js";
 
 const q = async (sql, replacements = {}) => (await sequelize.query(sql, { replacements }))[0];
 const diaFortaleza = (d) => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Fortaleza" }).format(new Date(d));
@@ -42,7 +43,7 @@ export const estadoDoMascote = async (usuario) => {
   ]);
   const ultimaDia = sinais.ultima ? diaFortaleza(sinais.ultima) : null;
   const s = {
-    nome: String(usuario.nome || "").trim().split(/\s+/)[0] || "",
+    nome: primeiroNome(usuario.nome),
     diasSemEstudo: ultimaDia ? Math.max(0, diasEntre(ultimaDia, hoje)) : null,
     aulas7: sinais.aulas7,
     provas7: sinais.provas7,

@@ -5,6 +5,10 @@ import { autenticar, exigir, somenteEquipe } from "../middlewares/auth.js";
 import * as admin from "../services/adminService.js";
 import * as config from "../services/configuracaoService.js";
 import * as mentoriaAdmin from "../services/mentoriaAdminService.js";
+import * as whatsapp from "../services/whatsapp/fila.js";
+import * as evolution from "../services/whatsapp/evolution.js";
+import { daEquipe as duvidas } from "../services/duvidaService.js";
+import { rankingDaMentoria } from "../services/rankingMentoriaService.js";
 import * as financeiro from "../services/financeiroService.js";
 import * as mp from "../services/pagamentos/mercadoPago.js";
 import { sincronizar, sincronizacaoEmAndamento } from "../services/legado/importador.js";
@@ -113,6 +117,45 @@ router.delete("/mentorias/:id/ao-vivo/:aoVivoId", exigir("mentorias:editar"), ro
   auditar(req, "REMOVER_AULA_AO_VIVO", "AulaAoVivo", a.id, { titulo: a.titulo });
   res.json({ ok: true });
 }));
+
+router.get("/mentorias/:id/ranking", exigir("relatorios:ver"), rota(async (req, res) => {
+  const r = await rankingDaMentoria(id(req.params.id));
+  res.json({ ...r, lista: r.lista.map(({ id: uid, nome, posicao, pontos, partes, minutos, diasAtivos, provas, aprovacoes, acertos, duvidas: d, resumos }) => ({ id: uid, nome, posicao, pontos, partes, minutos, diasAtivos, provas, aprovacoes, acertos, duvidas: d, resumos })) });
+}));
+
+// ------------------------------------------------------------------- dúvidas
+router.get("/duvidas", exigir("duvidas:ver"), rota(async (req, res) => res.json(await duvidas.listar(req.query))));
+router.get("/duvidas/contagem", exigir("duvidas:ver"), rota(async (_req, res) => res.json({ abertas: await duvidas.contagem() })));
+router.post("/duvidas/:id/responder", exigir("duvidas:responder"), rota(async (req, res) => {
+  const d = await duvidas.responder(id(req.params.id), req.usuario, req.body?.resposta);
+  auditar(req, "RESPONDER_DUVIDA", "Duvida", d.id, { usuarioId: d.usuarioId });
+  res.json(d);
+}));
+router.post("/duvidas/:id/arquivar", exigir("duvidas:responder"), rota(async (req, res) => res.json(await duvidas.arquivar(id(req.params.id)))));
+
+// ------------------------------------------------------------------ whatsapp
+router.get("/whatsapp", exigir("comunicacao:ver"), rota(async (_req, res) => {
+  const [credenciais, resumo, regras] = await Promise.all([evolution.statusCredenciais(), whatsapp.resumo(), config.lerGrupo("whatsapp")]);
+  res.json({ credenciais, resumo, regras });
+}));
+router.put("/whatsapp/credenciais", exigir("configuracoes:editar"), rota(async (req, res) => {
+  const r = await evolution.salvarCredenciais(req.body || {}, req.usuario.id);
+  auditar(req, "CREDENCIAIS_WHATSAPP", "Configuracao", "whatsapp", { url: r.url, instancia: r.instancia, chaveTrocada: Boolean(req.body?.apiKey) });
+  res.json(r);
+}));
+router.get("/whatsapp/conexao", exigir("comunicacao:ver"), rota(async (_req, res) => res.json(await evolution.estadoConexao())));
+router.get("/whatsapp/previa", exigir("comunicacao:ver"), rota(async (_req, res) => res.json(await whatsapp.planejar())));
+router.get("/whatsapp/mensagens", exigir("comunicacao:ver"), rota(async (req, res) => res.json(await whatsapp.listar(req.query))));
+router.post("/whatsapp/teste", exigir("comunicacao:enviar"), rota(async (req, res) => {
+  const m = await whatsapp.testar(req.body || {}, req.usuario.id);
+  auditar(req, "WHATSAPP_TESTE", "MensagemWhatsapp", m.id, { telefone: `…${m.telefone.slice(-4)}` });
+  res.json({ ok: true });
+}));
+router.post("/whatsapp/processar", exigir("comunicacao:enviar"), rota(async (req, res) => {
+  auditar(req, "WHATSAPP_PROCESSAR", "MensagemWhatsapp", null, {});
+  res.json(await whatsapp.ciclo({ forcar: true }));
+}));
+router.post("/whatsapp/mensagens/:id/:acao", exigir("comunicacao:enviar"), rota(async (req, res) => res.json(await whatsapp.acaoMensagem(id(req.params.id), req.params.acao))));
 
 // ------------------------------------------------------------- configurações
 router.get("/configuracoes", exigir("configuracoes:ver"), rota(async (_req, res) => res.json(await config.lerTodas())));

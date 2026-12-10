@@ -59,6 +59,34 @@ const plataforma = z.object({
   sessoesSimultaneas: z.number().int().min(1).max(10),
 });
 
+const whatsapp = z.object({
+  ativo: z.boolean(),
+  modoSimulacao: z.boolean(),
+  horaInicio: z.number().int().min(0).max(23),
+  horaFim: z.number().int().min(1).max(24),
+  maxPorAlunoSemana: z.number().int().min(1).max(14),
+  maxPorDia: z.number().int().min(1).max(5000),
+  segundosEntreEnvios: z.number().int().min(3).max(600),
+  enviarSaudade: z.boolean(),
+  enviarNotasBaixas: z.boolean(),
+  enviarParabens: z.boolean(),
+  avisarDuvidaRespondida: z.boolean(),
+});
+
+// Pesos da pontuação do ranking de cada mentoria.
+const ranking = z.object({
+  periodoDias: z.number().int().min(7).max(365),
+  pontosPorMinutoAula: z.number().min(0).max(100),
+  pontosPorDiaAtivo: z.number().min(0).max(1000),
+  pontosPorProva: z.number().min(0).max(1000),
+  pontosPorAprovacao: z.number().min(0).max(1000),
+  pontosPorAcerto: z.number().min(0).max(100),
+  pontosPorDuvida: z.number().min(0).max(1000),
+  pontosPorResumo: z.number().min(0).max(1000),
+  limiteDuvidas: z.number().int().min(0).max(1000),
+  limiteResumos: z.number().int().min(0).max(1000),
+});
+
 export const GRUPOS = {
   progressao: {
     schema: progressao,
@@ -95,6 +123,20 @@ export const GRUPOS = {
   cobranca: {
     schema: cobranca,
     padrao: { diasAvisoVencimento: 3, diasToleranciaInadimplencia: 5, bloquearAcessoInadimplente: true, tentativasRecobranca: 3, intervaloRecobrancaDias: 2 },
+  },
+  whatsapp: {
+    schema: whatsapp,
+    padrao: {
+      ativo: false, modoSimulacao: true, horaInicio: 9, horaFim: 20, maxPorAlunoSemana: 2, maxPorDia: 300, segundosEntreEnvios: 20,
+      enviarSaudade: true, enviarNotasBaixas: true, enviarParabens: true, avisarDuvidaRespondida: true,
+    },
+  },
+  ranking: {
+    schema: ranking,
+    padrao: {
+      periodoDias: 30, pontosPorMinutoAula: 1, pontosPorDiaAtivo: 10, pontosPorProva: 5, pontosPorAprovacao: 20, pontosPorAcerto: 1,
+      pontosPorDuvida: 15, pontosPorResumo: 10, limiteDuvidas: 20, limiteResumos: 30,
+    },
   },
   plataforma: {
     schema: plataforma,

@@ -44,3 +44,25 @@ export const VisitaDia = sequelize.define(
   { id, usuarioId: { type: DataTypes.INTEGER, allowNull: false }, dia: { type: DataTypes.DATEONLY, allowNull: false } },
   { tableName: "visitas_dia", updatedAt: false, indexes: [{ unique: true, fields: ["usuario_id", "dia"] }] },
 );
+
+// Fila e histórico das mensagens de WhatsApp do Aprovinho (e de testes/envios
+// manuais). "referencia" impede a mesma mensagem duas vezes (ex.: saudade de
+// 7 dias do mesmo período sem estudo).
+export const MensagemWhatsapp = sequelize.define(
+  "MensagemWhatsapp",
+  {
+    id,
+    usuarioId: DataTypes.INTEGER,
+    telefone: { type: DataTypes.STRING(20), allowNull: false },
+    tipo: { type: DataTypes.STRING(30), allowNull: false },
+    texto: { type: DataTypes.TEXT, allowNull: false },
+    // pendente | enviada | simulada | erro | cancelada
+    status: { type: DataTypes.STRING(20), allowNull: false, defaultValue: "pendente" },
+    tentativas: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    erro: DataTypes.STRING(500),
+    referencia: DataTypes.STRING(160),
+    enviadaEm: DataTypes.DATE,
+    criadaPor: DataTypes.INTEGER,
+  },
+  { tableName: "mensagens_whatsapp", indexes: [{ unique: true, fields: ["referencia"] }, { fields: ["status", "created_at"] }, { fields: ["usuario_id", "created_at"] }] },
+);

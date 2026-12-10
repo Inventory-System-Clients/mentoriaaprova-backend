@@ -9,6 +9,8 @@ import * as financeiro from "../services/financeiroService.js";
 import { montarTrilha, garantirAcesso } from "../services/progressaoService.js";
 import { extrasParaAluno } from "../services/mentoriaAdminService.js";
 import { estadoDoMascote } from "../services/mascoteService.js";
+import { doAluno as duvidas } from "../services/duvidaService.js";
+import { rankingParaAluno } from "../services/rankingMentoriaService.js";
 import { Usuario, Notificacao, QuestaoReporte, AvaliacaoQuestao } from "../models/index.js";
 import { somenteDigitos } from "../utils/http.js";
 
@@ -33,6 +35,12 @@ router.get("/mentorias/:id/extras", rota(async (req, res) => {
   await garantirAcesso(req.usuario, id(req.params.id));
   res.json(await extrasParaAluno(id(req.params.id)));
 }));
+router.get("/mentorias/:id/ranking", rota(async (req, res) => {
+  await garantirAcesso(req.usuario, id(req.params.id));
+  res.json(await rankingParaAluno(id(req.params.id), req.usuario.id));
+}));
+router.get("/duvidas", rota(async (req, res) => res.json(await duvidas.listar(req.usuario.id, req.query.aulaId ? id(req.query.aulaId) : null))));
+router.post("/duvidas", limitar({ chave: "duvida", janelaMs: 60 * 60_000, maximo: 15 }), rota(async (req, res) => res.status(201).json(await duvidas.criar(req.usuario, req.body || {}))));
 router.get("/mentorias/:id/aulas", rota(async (req, res) => res.json(await aluno.aulasDaEtapa(req.usuario, { mentoriaId: id(req.params.id), metaId: req.query.metaId ? id(req.query.metaId) : null, disciplinaId: req.query.disciplinaId ? id(req.query.disciplinaId) : null }))));
 router.get("/aulas-gravadas", rota(async (req, res) => res.json(await aluno.aulasGravadas(req.usuario))));
 

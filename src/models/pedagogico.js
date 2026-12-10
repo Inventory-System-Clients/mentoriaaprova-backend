@@ -224,3 +224,21 @@ export const AulaAoVivo = sequelize.define(
   },
   { tableName: "aulas_ao_vivo", name: { singular: "AulaAoVivo", plural: "AulasAoVivo" }, indexes: [{ fields: ["mentoria_id", "inicio_em"] }] },
 );
+
+// Dúvida do aluno sobre uma aula (ou geral da mentoria), respondida pela equipe.
+export const Duvida = sequelize.define(
+  "Duvida",
+  {
+    id,
+    usuarioId: { type: DataTypes.INTEGER, allowNull: false },
+    mentoriaId: DataTypes.INTEGER,
+    aulaId: DataTypes.INTEGER,
+    texto: { type: DataTypes.TEXT, allowNull: false },
+    resposta: DataTypes.TEXT,
+    respondidaPor: DataTypes.INTEGER,
+    respondidaEm: DataTypes.DATE,
+    // aberta | respondida | arquivada
+    status: { type: DataTypes.STRING(20), allowNull: false, defaultValue: "aberta" },
+  },
+  { tableName: "duvidas", indexes: [{ fields: ["status", "created_at"] }, { fields: ["usuario_id", "aula_id"] }, { fields: ["mentoria_id", "usuario_id"] }] },
+);

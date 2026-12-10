@@ -1,10 +1,10 @@
 import { Usuario, ObservacaoAluno, Notificacao } from "./usuario.js";
 import {
   Carreira, Mentoria, Disciplina, Conteudo, DisciplinaConteudo, Meta, MetaDisciplina, MetaDisciplinaConteudo,
-  Ciclo, CicloConteudo, Matricula, ProgressoCiclo, Recurso, RecursoVinculo, Aula, VideoProgresso, AnotacaoAula, AulaAoVivo,
+  Ciclo, CicloConteudo, Matricula, ProgressoCiclo, Recurso, RecursoVinculo, Aula, VideoProgresso, AnotacaoAula, AulaAoVivo, Duvida,
 } from "./pedagogico.js";
 import { Banca, Orgao, Questao, Avaliacao, AvaliacaoQuestao, QuestaoReporte } from "./avaliacao.js";
-import { Configuracao, LogAuditoria, SincronizacaoLegado, XpEvento, ConquistaUsuario, VisitaDia } from "./sistema.js";
+import { Configuracao, LogAuditoria, SincronizacaoLegado, XpEvento, ConquistaUsuario, VisitaDia, MensagemWhatsapp } from "./sistema.js";
 import { Plano, Cupom, Assinatura, Pagamento, WebhookEvento } from "./financeiro.js";
 
 // Sem FOREIGN KEY no banco (constraints: false): os dados chegam do sistema
@@ -47,6 +47,11 @@ Recurso.hasMany(Aula, { foreignKey: "recursoId", ...sem });
 Aula.belongsTo(Recurso, { foreignKey: "recursoId", ...sem });
 Recurso.hasMany(RecursoVinculo, { foreignKey: "recursoId", as: "vinculos", ...sem });
 Mentoria.hasMany(AulaAoVivo, { foreignKey: "mentoriaId", ...sem });
+Duvida.belongsTo(Usuario, { foreignKey: "usuarioId", ...sem });
+Duvida.belongsTo(Usuario, { as: "respondente", foreignKey: "respondidaPor", ...sem });
+Duvida.belongsTo(Aula, { foreignKey: "aulaId", ...sem });
+Duvida.belongsTo(Mentoria, { foreignKey: "mentoriaId", ...sem });
+MensagemWhatsapp.belongsTo(Usuario, { foreignKey: "usuarioId", ...sem });
 
 Questao.belongsTo(Conteudo, { foreignKey: "conteudoId", ...sem });
 Questao.belongsTo(Disciplina, { foreignKey: "disciplinaId", ...sem });
@@ -70,8 +75,8 @@ Pagamento.belongsTo(Usuario, { foreignKey: "usuarioId", ...sem });
 export {
   Usuario, ObservacaoAluno, Notificacao,
   Carreira, Mentoria, Disciplina, Conteudo, DisciplinaConteudo, Meta, MetaDisciplina, MetaDisciplinaConteudo,
-  Ciclo, CicloConteudo, Matricula, ProgressoCiclo, Recurso, RecursoVinculo, Aula, VideoProgresso, AnotacaoAula, AulaAoVivo,
+  Ciclo, CicloConteudo, Matricula, ProgressoCiclo, Recurso, RecursoVinculo, Aula, VideoProgresso, AnotacaoAula, AulaAoVivo, Duvida,
   Banca, Orgao, Questao, Avaliacao, AvaliacaoQuestao, QuestaoReporte,
-  Configuracao, LogAuditoria, SincronizacaoLegado, XpEvento, ConquistaUsuario, VisitaDia,
+  Configuracao, LogAuditoria, SincronizacaoLegado, XpEvento, ConquistaUsuario, VisitaDia, MensagemWhatsapp,
   Plano, Cupom, Assinatura, Pagamento, WebhookEvento,
 };

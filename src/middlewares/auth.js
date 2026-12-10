@@ -5,9 +5,9 @@ import { Usuario } from "../models/index.js";
 // RBAC: permissões por papel. "*" = tudo; "recurso:*" = qualquer ação no recurso.
 export const PERMISSOES = {
   ADMIN: ["*"],
-  GESTOR: ["alunos:*", "mentorias:*", "questoes:*", "relatorios:ver", "financeiro:ver", "financeiro:editar", "comunicacao:*", "configuracoes:ver"],
-  PROFESSOR: ["mentorias:ver", "mentorias:editar", "questoes:*", "relatorios:ver", "alunos:ver"],
-  ATENDENTE: ["alunos:ver", "alunos:editar", "financeiro:ver", "comunicacao:*", "mentorias:ver"],
+  GESTOR: ["alunos:*", "mentorias:*", "questoes:*", "relatorios:ver", "financeiro:ver", "financeiro:editar", "comunicacao:*", "configuracoes:ver", "duvidas:*"],
+  PROFESSOR: ["mentorias:ver", "mentorias:editar", "questoes:*", "relatorios:ver", "alunos:ver", "duvidas:*"],
+  ATENDENTE: ["alunos:ver", "alunos:editar", "financeiro:ver", "comunicacao:*", "mentorias:ver", "duvidas:*"],
   ALUNO: [],
 };
 
