@@ -1,7 +1,7 @@
 import { Usuario } from "../models/index.js";
 import { assinarToken } from "../middlewares/auth.js";
 import { hashSenha, dadosPublicos } from "./authService.js";
-import { assinar } from "./financeiroService.js";
+import { assinar, simular } from "./financeiroService.js";
 import { erroHttp, somenteDigitos } from "../utils/http.js";
 import { cpfValido } from "../utils/cpf.js";
 
@@ -22,8 +22,17 @@ export const cadastrarEAssinar = async (dados) => {
   if (await Usuario.findOne({ where: { email }, attributes: ["id"] })) {
     throw erroHttp(409, "Já existe uma conta com este e-mail. Entre com sua senha para assinar.");
   }
+  // Confere plano, forma e cupom antes de criar a conta.
+  await simular(Number(dados.planoId), dados.cupom, dados.forma);
   const senhaHash = await hashSenha(dados.senha);
   const usuario = await Usuario.create({ nome: nome.slice(0, 255), email, telefone, cpf, senhaHash, papel: "ALUNO", origem: "site", consentimentoLgpdEm: new Date() });
-  const { checkoutUrl } = await assinar(usuario, { planoId: Number(dados.planoId), forma: dados.forma, cupom: dados.cupom });
+  let checkoutUrl;
+  try {
+    ({ checkoutUrl } = await assinar(usuario, { planoId: Number(dados.planoId), forma: dados.forma, cupom: dados.cupom }));
+  } catch (erro) {
+    // Falhou ao abrir o pagamento: desfaz a conta para a pessoa poder tentar de novo.
+    await usuario.destroy();
+    throw erro;
+  }
   return { token: assinarToken(usuario), usuario: dadosPublicos(usuario), checkoutUrl };
 };

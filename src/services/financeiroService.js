@@ -137,7 +137,8 @@ export const cupons = {
 const aplicarCupom = async (codigo, valorCentavos) => {
   if (!codigo) return { valor: valorCentavos, cupom: null };
   const cupom = await Cupom.findOne({ where: { codigo: String(codigo).trim().toUpperCase(), ativo: true } });
-  if (!cupom || (cupom.validoAte && cupom.validoAte < new Date()) || (cupom.usosMaximos && cupom.usos >= cupom.usosMaximos)) {
+  const vencido = cupom?.validoAte && new Date(cupom.validoAte).toISOString().slice(0, 10) < hojeISO();
+  if (!cupom || vencido || (cupom.usosMaximos && cupom.usos >= cupom.usosMaximos)) {
     throw erroHttp(422, "Cupom inválido ou expirado.");
   }
   const desconto = cupom.tipo === "percentual" ? Math.round((valorCentavos * cupom.valor) / 100) : cupom.valor;
@@ -160,8 +161,14 @@ export const simular = async (planoId, codigoCupom, forma) => {
 export const criarCobranca = async (assinatura, plano, usuario, { renovacao = false, venceEm = null } = {}) => {
   const recorrente = assinatura.forma === "cartao_recorrente";
   const meses = recorrente ? plano.recorrenteFrequenciaMeses : plano.periodoMeses;
+  // Renovação: preço atual do plano (o cupom vale só para a primeira cobrança).
+  let valor = assinatura.valorCentavos;
+  if (renovacao) {
+    valor = (recorrente ? plano.recorrenteValorCentavos : plano.valorCentavos) || assinatura.valorCentavos;
+    if (valor !== assinatura.valorCentavos) await assinatura.update({ valorCentavos: valor });
+  }
   const cobranca = await Cobranca.create({
-    assinaturaId: assinatura.id, usuarioId: usuario.id, valorCentavos: assinatura.valorCentavos, renovacao, venceEm,
+    assinaturaId: assinatura.id, usuarioId: usuario.id, valorCentavos: valor, renovacao, venceEm,
     provedor: assinatura.provedor, codigo: crypto.randomBytes(18).toString("base64url"), salvarCartao: recorrente,
     descricao: `${plano.nome} · ${recorrente ? "mensalidade no cartão" : `${meses === 12 ? "1 ano" : meses === 1 ? "1 mês" : `${meses} meses`} de acesso`}${renovacao ? " (renovação)" : ""}`,
   });
@@ -199,6 +206,18 @@ export const assinar = async (usuario, { planoId, forma, cupom: codigoCupom }, {
   if (pendente?.checkoutUrl) return { assinaturaId: pendente.id, checkoutUrl: pendente.checkoutUrl };
   const vigente = await Assinatura.findOne({ where: { usuarioId: aluno.id, status: ["ativa", "atrasada"] } });
   if (vigente) throw erroHttp(409, "Já existe uma assinatura em vigor. Para trocar, fale com a equipe ou cancele a atual.");
+  // Reserva o uso do cupom já (dois pedidos juntos não passam do limite).
+  if (cupom) {
+    const [reservado] = await Cupom.update({ usos: sequelize.literal("usos + 1") }, { where: { id: cupom.id, ...(cupom.usosMaximos ? { usos: { [Op.lt]: cupom.usosMaximos } } : {}) } });
+    if (!reservado) throw erroHttp(422, "Cupom esgotado.");
+  }
+  // Assinatura antiga bloqueada: encerra (a nova substitui).
+  const antigas = await Assinatura.findAll({ where: { usuarioId: aluno.id, status: "inadimplente" } });
+  for (const v of antigas) {
+    await Cobranca.update({ status: "cancelada" }, { where: { assinaturaId: v.id, status: "pendente" } });
+    await v.update({ status: "encerrada", renovacaoAutomatica: false });
+    if (v.provedor === "mercadopago" && v.forma === "cartao_recorrente" && v.provedorId) mp.cancelarAssinatura(v.provedorId).catch((e) => console.error("[mercadopago] cancelar antiga:", e.message));
+  }
 
   const assinatura = await Assinatura.create({
     usuarioId: aluno.id, planoId: plano.id, valorCentavos, cupomId: cupom?.id || null, status: "pendente", provedor,
@@ -230,15 +249,15 @@ export const assinar = async (usuario, { planoId, forma, cupom: codigoCupom }, {
     // O banco recusou: não deixa uma assinatura "aguardando pagamento" sem link.
     await Cobranca.destroy({ where: { assinaturaId: assinatura.id } });
     await assinatura.destroy();
+    if (cupom) await Cupom.decrement("usos", { where: { id: cupom.id } });
     throw erro;
   }
-  if (cupom) await cupom.increment("usos");
   return { assinaturaId: assinatura.id, checkoutUrl };
 };
 
 // Link para pagar o que está em aberto (renovação, atraso ou bloqueio).
-export const linkDePagamento = async (usuario, assinaturaId) => {
-  const assinatura = await Assinatura.findOne({ where: { id: assinaturaId, ...(usuario.papel === "ALUNO" ? { usuarioId: usuario.id } : {}) } });
+export const linkDePagamento = async (usuario, assinaturaId, { comoEquipe = false } = {}) => {
+  const assinatura = await Assinatura.findOne({ where: { id: assinaturaId, ...(comoEquipe ? {} : { usuarioId: usuario.id }) } });
   if (!assinatura) throw erroHttp(404, "Assinatura não encontrada.");
   if (["cancelada", "encerrada"].includes(assinatura.status)) throw erroHttp(409, "Esta assinatura foi cancelada. Escolha um plano para assinar de novo.");
   // Nunca paga e criada em outro banco: passa para o banco atual.
@@ -275,7 +294,9 @@ const aplicarAcesso = async (assinatura, transaction) => {
     const existente = minha || (await Matricula.findOne({ where: { usuarioId: assinatura.usuarioId, mentoriaId }, order: [["id", "DESC"]], transaction }));
     // Matrícula vitalícia do sistema antigo continua como está.
     if (!minha && existente && existente.status === "ativa" && !existente.dataFim && !existente.assinaturaId) continue;
-    if (existente) await existente.update({ status: "ativa", dataFim: fim, assinaturaId: assinatura.id }, { transaction });
+    if (existente) {
+      if (existente.status !== "ativa" || existente.dataFim !== fim || existente.assinaturaId !== assinatura.id) await existente.update({ status: "ativa", dataFim: fim, assinaturaId: assinatura.id }, { transaction });
+    }
     else await Matricula.create({ usuarioId: assinatura.usuarioId, mentoriaId, status: "ativa", dataInicio: hojeISO(), dataFim: fim, origem: "assinatura", assinaturaId: assinatura.id }, { transaction });
   }
 };
@@ -347,16 +368,32 @@ const ESTORNO = ["refunded", "charged_back"];
 // "remoto" no formato { id, status: approved|rejected|refunded|charged_back,
 // transaction_amount, payment_type_id, date_approved }.
 export const registrarPagamentoAvulso = async (remoto, cobrancaId) => {
-  const cobranca = await Cobranca.findByPk(cobrancaId);
-  if (!cobranca) return { ignorado: "cobrança desconhecida" };
-  const assinatura = await Assinatura.findByPk(cobranca.assinaturaId);
-  const plano = await Plano.findByPk(assinatura.planoId);
+  const base = await Cobranca.findByPk(cobrancaId, { attributes: ["id", "assinaturaId"] });
+  if (!base) return { ignorado: "cobrança desconhecida" };
   let aviso = null;
+  let usuarioId = null;
   const r = await sequelize.transaction(async (transaction) => {
+    // Trava assinatura e cobrança: dois avisos ao mesmo tempo não creditam duas vezes.
+    const assinatura = await Assinatura.findByPk(base.assinaturaId, { transaction, lock: transaction.LOCK.UPDATE });
+    const cobranca = await Cobranca.findByPk(cobrancaId, { transaction, lock: transaction.LOCK.UPDATE });
+    const plano = await Plano.findByPk(assinatura.planoId, { transaction });
+    usuarioId = assinatura.usuarioId;
+    const meses = assinatura.forma === "cartao_recorrente" ? plano.recorrenteFrequenciaMeses : plano.periodoMeses;
     const { pagamento, mudou } = await gravarPagamento(remoto, assinatura, transaction);
     if (!mudou) return { pagamentoId: pagamento.id, semMudanca: true };
-    if (remoto.status === "approved" && cobranca.status !== "paga") {
-      const meses = assinatura.forma === "cartao_recorrente" ? plano.recorrenteFrequenciaMeses : plano.periodoMeses;
+    const pagoCentavos = Math.round(Number(remoto.transaction_amount || 0) * 100);
+    if (remoto.status === "approved" && cobranca.status === "paga") {
+      // Pagou de novo a mesma cobrança (ex.: Pix e boleto): fica marcado para devolver.
+      await pagamento.update({ detalheStatus: "pago em duplicidade: devolver" }, { transaction });
+      console.error(`[cobranca] pagamento duplicado na cobrança ${cobranca.id} (pagamento ${remoto.id})`);
+      return { pagamentoId: pagamento.id, duplicado: true };
+    }
+    if (remoto.status === "approved" && pagoCentavos && pagoCentavos < cobranca.valorCentavos) {
+      await pagamento.update({ detalheStatus: "valor menor que a cobrança" }, { transaction });
+      console.error(`[cobranca] valor pago menor na cobrança ${cobranca.id}: ${pagoCentavos} < ${cobranca.valorCentavos}`);
+      return { pagamentoId: pagamento.id, ignorado: "valor divergente" };
+    }
+    if (remoto.status === "approved") {
       const { inicio, fim } = await confirmarPeriodo(assinatura, meses, transaction);
       await cobranca.update({ status: "paga", pagaEm: new Date(), pagamentoId: String(remoto.id), periodoInicio: inicio, periodoFim: fim }, { transaction });
       // Outras cobranças abertas da mesma assinatura perdem o sentido.
@@ -365,33 +402,36 @@ export const registrarPagamentoAvulso = async (remoto, cobrancaId) => {
       aviso = { tipo: "cobranca_confirmada", fim };
     } else if (ESTORNO.includes(remoto.status) && cobranca.status === "paga") {
       await cobranca.update({ status: "estornada" }, { transaction });
-      if (assinatura.validoAte === cobranca.periodoFim) {
-        const { tolerancia } = await configCobranca();
-        const hoje = hojeISO();
-        // Volta ao fim do período anterior; se ele já passou, o acesso fecha
-        // hoje, sem tolerância (estorno não é atraso).
-        const volta = cobranca.periodoInicio > hoje
-          ? { validoAte: cobranca.periodoInicio }
-          : { validoAte: somarDias(hoje, -tolerancia - 1), status: "inadimplente" };
-        await assinatura.update(volta, { transaction });
-        await aplicarAcesso(assinatura, transaction);
-      }
+      await estornarPeriodo(assinatura, meses, transaction);
     } else if (remoto.status === "rejected") {
       await notificar(assinatura.usuarioId, "Pagamento recusado", "O pagamento não foi aprovado. Você pode tentar de novo com outra forma de pagamento.", transaction);
     }
     return { pagamentoId: pagamento.id, status: remoto.status };
   });
-  if (aviso) await avisarCobranca(assinatura.usuarioId, aviso.tipo, { fim: dataBR(aviso.fim), referencia: `confirmada:${cobranca.id}` }).catch(() => {});
+  if (aviso) await avisarCobranca(usuarioId, aviso.tipo, { fim: dataBR(aviso.fim), referencia: `confirmada:${cobrancaId}` }).catch(() => {});
   return r;
+};
+
+// Estorno/contestação: tira o período pago. Se o acesso já deveria ter acabado,
+// fecha hoje, sem tolerância (estorno não é atraso).
+const estornarPeriodo = async (assinatura, meses, transaction) => {
+  if (!assinatura.validoAte) return;
+  const { tolerancia } = await configCobranca();
+  const hoje = hojeISO();
+  const volta = somarMeses(assinatura.validoAte, -meses);
+  await assinatura.update(volta >= hoje ? { validoAte: volta } : { validoAte: somarDias(hoje, -tolerancia - 1), status: "inadimplente" }, { transaction });
+  await aplicarAcesso(assinatura, transaction);
 };
 
 // Pagamento de assinatura no cartão (cobrança recorrente do Mercado Pago).
 const registrarPagamentoRecorrente = async (remoto, assinaturaProvedorId) => {
-  const assinatura = assinaturaProvedorId ? await Assinatura.findOne({ where: { provedorId: String(assinaturaProvedorId) } }) : null;
-  if (!assinatura) return { ignorado: "pagamento sem assinatura conhecida" };
-  const plano = await Plano.findByPk(assinatura.planoId);
+  const base = assinaturaProvedorId ? await Assinatura.findOne({ where: { provedorId: String(assinaturaProvedorId) }, attributes: ["id"] }) : null;
+  if (!base) return { ignorado: "pagamento sem assinatura conhecida" };
   let aviso = null;
+  let assinatura = null;
   const r = await sequelize.transaction(async (transaction) => {
+    assinatura = await Assinatura.findByPk(base.id, { transaction, lock: transaction.LOCK.UPDATE });
+    const plano = await Plano.findByPk(assinatura.planoId, { transaction });
     const { pagamento, mudou } = await gravarPagamento(remoto, assinatura, transaction);
     if (!mudou) return { pagamentoId: pagamento.id, semMudanca: true };
     if (remoto.status === "approved") {
@@ -401,6 +441,8 @@ const registrarPagamentoRecorrente = async (remoto, assinaturaProvedorId) => {
       const { fim } = await confirmarPeriodo(assinatura, plano?.recorrenteFrequenciaMeses || 1, transaction);
       await notificar(assinatura.usuarioId, "Pagamento aprovado", `Obrigado! Seu acesso está garantido até ${dataBR(fim)}.`, transaction);
       aviso = { tipo: "cobranca_confirmada", fim };
+    } else if (ESTORNO.includes(remoto.status)) {
+      await estornarPeriodo(assinatura, plano?.recorrenteFrequenciaMeses || 1, transaction);
     } else if (remoto.status === "rejected") {
       await notificar(assinatura.usuarioId, "Pagamento recusado", "Não conseguimos cobrar no seu cartão. O Mercado Pago vai tentar de novo; se puder, atualize o cartão.", transaction);
       aviso = { tipo: "cobranca_recusada" };
@@ -468,43 +510,53 @@ export const rotinaCobranca = async () => {
     const resumo = { renovacoes: 0, atrasadas: 0, bloqueadas: 0, encerradas: 0, erros: 0 };
     const lista = await Assinatura.findAll({ where: { status: ["ativa", "atrasada", "inadimplente", "cancelada"], validoAte: { [Op.ne]: null } } });
     for (const a of lista) {
-      const avisos = { ...(a.avisos || {}) };
-      const novo = situacao(a, hoje, tolerancia);
+      try {
+        // Recarrega: um pagamento pode ter chegado enquanto a rotina andava.
+        await a.reload();
+        if (!a.validoAte || !["ativa", "atrasada", "inadimplente", "cancelada"].includes(a.status)) continue;
+        const avisos = { ...(a.avisos || {}) };
+        const novo = situacao(a, hoje, tolerancia);
 
-      // Renovação de Pix/boleto: gera a cobrança alguns dias antes de vencer.
-      if (a.forma === "avulso" && a.renovacaoAutomatica && ["ativa", "atrasada", "inadimplente"].includes(a.status) && diasEntre(hoje, a.validoAte) <= diasAviso) {
-        const chave = `renovacao:${a.validoAte}`;
-        if (!avisos[chave]) {
-          try {
-            const aberta = await Cobranca.findOne({ where: { assinaturaId: a.id, status: "pendente" } });
-            const cobranca = aberta || (await criarCobranca(a, await Plano.findByPk(a.planoId), await Usuario.findByPk(a.usuarioId), { renovacao: true, venceEm: a.validoAte }));
-            await notificar(a.usuarioId, "Sua renovação está pronta", `Seu acesso vai até ${dataBR(a.validoAte)}. Renove por ${reais(a.valorCentavos)} no Pix, boleto ou cartão.`);
-            await avisarCobranca(a.usuarioId, "cobranca_renovacao", { fim: dataBR(a.validoAte), valor: reais(a.valorCentavos), link: cobranca.checkoutUrl, referencia: `${a.id}:${chave}` });
-            avisos[chave] = hoje;
-            resumo.renovacoes++;
-          } catch (e) {
-            resumo.erros++;
-            console.error(`[cobranca] renovação da assinatura ${a.id}:`, e.message);
+        // Renovação de Pix/boleto: gera a cobrança alguns dias antes de vencer.
+        if (a.forma === "avulso" && a.renovacaoAutomatica && ["ativa", "atrasada", "inadimplente"].includes(a.status) && diasEntre(hoje, a.validoAte) <= diasAviso) {
+          const chave = `renovacao:${a.validoAte}`;
+          if (!avisos[chave]) {
+            try {
+              const aberta = await Cobranca.findOne({ where: { assinaturaId: a.id, status: "pendente" } });
+              const cobranca = aberta || (await criarCobranca(a, await Plano.findByPk(a.planoId), await Usuario.findByPk(a.usuarioId), { renovacao: true, venceEm: a.validoAte }));
+              await notificar(a.usuarioId, "Sua renovação está pronta", `Seu acesso vai até ${dataBR(a.validoAte)}. Renove por ${reais(a.valorCentavos)} no Pix, boleto ou cartão.`);
+              await avisarCobranca(a.usuarioId, "cobranca_renovacao", { fim: dataBR(a.validoAte), valor: reais(a.valorCentavos), link: cobranca.checkoutUrl, referencia: `${a.id}:${chave}` });
+              avisos[chave] = hoje;
+              resumo.renovacoes++;
+            } catch (e) {
+              resumo.erros++;
+              console.error(`[cobranca] renovação da assinatura ${a.id}:`, e.message);
+            }
           }
         }
-      }
 
-      if (novo === "atrasada" && !avisos[`atraso:${a.validoAte}`]) {
-        const limite = dataBR(somarDias(a.validoAte, tolerancia));
-        const link = a.forma === "avulso" || a.provedor === "sumup" ? (await Cobranca.findOne({ where: { assinaturaId: a.id, status: "pendente" }, order: [["id", "DESC"]] }))?.checkoutUrl : null;
-        await notificar(a.usuarioId, "Pagamento em atraso", `Seu acesso venceu em ${dataBR(a.validoAte)}. Pague até ${limite} para não ser bloqueado.`);
-        await avisarCobranca(a.usuarioId, a.forma === "avulso" ? "cobranca_atraso" : "cobranca_atraso_cartao", { fim: dataBR(a.validoAte), limite, link, referencia: `${a.id}:atraso:${a.validoAte}` });
-        avisos[`atraso:${a.validoAte}`] = hoje;
-        resumo.atrasadas++;
+        if (novo === "atrasada" && !avisos[`atraso:${a.validoAte}`]) {
+          const limite = dataBR(somarDias(a.validoAte, tolerancia));
+          const link = a.forma === "avulso" || a.provedor === "sumup" ? (await Cobranca.findOne({ where: { assinaturaId: a.id, status: "pendente" }, order: [["id", "DESC"]] }))?.checkoutUrl : null;
+          await notificar(a.usuarioId, "Pagamento em atraso", `Seu acesso venceu em ${dataBR(a.validoAte)}. Pague até ${limite} para não ser bloqueado.`);
+          await avisarCobranca(a.usuarioId, a.forma === "avulso" ? "cobranca_atraso" : "cobranca_atraso_cartao", { fim: dataBR(a.validoAte), limite, link, referencia: `${a.id}:atraso:${a.validoAte}` });
+          avisos[`atraso:${a.validoAte}`] = hoje;
+          resumo.atrasadas++;
+        }
+        if (novo === "inadimplente" && !avisos[`bloqueio:${a.validoAte}`]) {
+          await notificar(a.usuarioId, "Acesso bloqueado", "Seu acesso foi pausado por falta de pagamento. Assim que o pagamento for confirmado, ele volta sozinho.");
+          await avisarCobranca(a.usuarioId, "cobranca_bloqueio", { referencia: `${a.id}:bloqueio:${a.validoAte}` });
+          avisos[`bloqueio:${a.validoAte}`] = hoje;
+          resumo.bloqueadas++;
+        }
+        if (novo === "encerrada" && a.status !== "encerrada") resumo.encerradas++;
+        if (novo !== a.status || JSON.stringify(avisos) !== JSON.stringify(a.avisos || {})) await a.update({ status: novo, avisos });
+        // Reaplica o acesso (ex.: a tolerância ou o bloqueio mudaram nas configurações).
+        await aplicarAcesso(a);
+      } catch (e) {
+        resumo.erros++;
+        console.error(`[cobranca] assinatura ${a.id}:`, e.message);
       }
-      if (novo === "inadimplente" && !avisos[`bloqueio:${a.validoAte}`]) {
-        await notificar(a.usuarioId, "Acesso bloqueado", "Seu acesso foi pausado por falta de pagamento. Assim que o pagamento for confirmado, ele volta sozinho.");
-        await avisarCobranca(a.usuarioId, "cobranca_bloqueio", { referencia: `${a.id}:bloqueio:${a.validoAte}` });
-        avisos[`bloqueio:${a.validoAte}`] = hoje;
-        resumo.bloqueadas++;
-      }
-      if (novo === "encerrada" && a.status !== "encerrada") resumo.encerradas++;
-      if (novo !== a.status || JSON.stringify(avisos) !== JSON.stringify(a.avisos || {})) await a.update({ status: novo, avisos });
     }
     // Cobranças abertas muito antigas do Mercado Pago: o link de lá já expirou.
     await Cobranca.update({ status: "expirada" }, { where: { status: "pendente", provedor: "mercadopago", createdAt: { [Op.lt]: new Date(Date.now() - 20 * 86_400_000) } } });
@@ -525,8 +577,8 @@ export const iniciarRotinaCobranca = () => {
 
 // ------------------------------------------------------- ações do aluno
 
-export const cancelar = async (usuario, assinaturaId) => {
-  const assinatura = await Assinatura.findOne({ where: { id: assinaturaId, ...(usuario.papel === "ALUNO" ? { usuarioId: usuario.id } : {}) } });
+export const cancelar = async (usuario, assinaturaId, { comoEquipe = false } = {}) => {
+  const assinatura = await Assinatura.findOne({ where: { id: assinaturaId, ...(comoEquipe ? {} : { usuarioId: usuario.id }) } });
   if (!assinatura) throw erroHttp(404, "Assinatura não encontrada.");
   if (["cancelada", "encerrada"].includes(assinatura.status)) return assinatura;
   if (assinatura.provedor === "sumup" && assinatura.cartaoToken && assinatura.clienteProvedorId) {
@@ -551,6 +603,7 @@ export const cancelar = async (usuario, assinaturaId) => {
 export const alterarPlano = async (usuario, assinaturaId, novoPlanoId) => {
   const assinatura = await Assinatura.findOne({ where: { id: assinaturaId, usuarioId: usuario.id, status: "ativa", forma: "cartao_recorrente" } });
   if (!assinatura) throw erroHttp(404, "Assinatura ativa no cartão não encontrada.");
+  if (assinatura.provedor !== "mercadopago") throw erroHttp(409, "Para trocar de plano, fale com a equipe.");
   const plano = await Plano.findOne({ where: { id: novoPlanoId, ativo: true } });
   if (!plano?.recorrenteValorCentavos) throw erroHttp(404, "Plano sem cobrança no cartão.");
   const atual = await Plano.findByPk(assinatura.planoId);

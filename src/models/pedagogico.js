@@ -121,6 +121,8 @@ export const Matricula = sequelize.define(
     origem: { type: DataTypes.STRING(50), defaultValue: "admin" },
     observacoes: DataTypes.TEXT,
     assinaturaId: DataTypes.INTEGER,
+    // Alterada no painel: a sincronização com o sistema antigo não mexe mais.
+    editadaPainel: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   },
   { tableName: "matriculas", indexes: [{ fields: ["usuario_id"] }, { fields: ["mentoria_id"] }, { fields: ["status"] }] },
 );
@@ -146,6 +148,8 @@ export const ProgressoCiclo = sequelize.define(
     concluidoEm: DataTypes.DATE,
     observacaoAdmin: DataTypes.TEXT,
     origem: { type: DataTypes.STRING(30), defaultValue: "plataforma" },
+    // A equipe liberou/bloqueou/passou direto aqui: a sincronização não sobrescreve.
+    editadoPainel: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   },
   { tableName: "progresso_ciclos", indexes: [{ unique: true, fields: ["usuario_id", "ciclo_id"] }, { fields: ["mentoria_id", "usuario_id"] }] },
 );

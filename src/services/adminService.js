@@ -5,7 +5,7 @@ import {
 } from "../models/index.js";
 import { montarTrilha, rotuloMeta, hojeISO } from "./progressaoService.js";
 import { hashSenha, gerarTokenRedefinicao } from "./authService.js";
-import { esquecerUsuario } from "../middlewares/auth.js";
+import { esquecerUsuario, pode } from "../middlewares/auth.js";
 import { resumo as resumoGamificacao } from "./gamificacaoService.js";
 import { erroHttp, paginacao, respostaPaginada, somenteDigitos } from "../utils/http.js";
 import { memo } from "../utils/cache.js";
@@ -182,9 +182,20 @@ const calcularRisco = async () => {
 
 // ------------------------------------------------------------------ alunos
 
-export const listarAlunos = async (query) => {
+// Só o ADMIN mexe em contas da equipe (senha, e-mail, bloqueio, link de senha).
+const exigirAlvoPermitido = (usuario, autor) => {
+  if (usuario.papel !== "ALUNO" && autor?.papel !== "ADMIN") throw erroHttp(403, "Só o administrador pode alterar contas da equipe.");
+};
+// Quem não edita alunos (ex.: professor) não vê CPF, endereço nem dados comerciais.
+const ocultarSensiveis = (u, autor) => {
+  if (pode(autor?.papel, "alunos:editar")) return u;
+  const plano = typeof u.get === "function" ? u.get({ plain: true }) : { ...u };
+  return { ...plano, cpf: plano.cpf ? `***.${String(plano.cpf).slice(3, 6)}.***-**` : null, endereco: null, crm: {} };
+};
+
+export const listarAlunos = async (query, autor) => {
   const pg = paginacao(query);
-  const where = { papel: query.papel ? query.papel : "ALUNO" };
+  const where = { papel: query.papel && autor?.papel === "ADMIN" ? query.papel : "ALUNO" };
   if (query.status) where.status = query.status;
   const busca = String(query.busca || "").trim();
   if (busca) {
@@ -197,12 +208,13 @@ export const listarAlunos = async (query) => {
   }
   const include = [{ model: Matricula, attributes: ["id", "mentoriaId", "status"], required: Boolean(query.mentoriaId), where: query.mentoriaId ? { mentoriaId: query.mentoriaId, status: "ativa" } : undefined, include: [{ model: Mentoria, attributes: ["id", "nome"] }] }];
   const resultado = await Usuario.findAndCountAll({ where, include, distinct: true, order: [[query.ordem === "acesso" ? "ultimoAcessoEm" : "createdAt", "DESC NULLS LAST"]], limit: pg.limit, offset: pg.offset });
-  return respostaPaginada(resultado, pg);
+  return respostaPaginada({ ...resultado, rows: resultado.rows.map((u) => ocultarSensiveis(u, autor)) }, pg);
 };
 
-export const detalheAluno = async (id) => {
+export const detalheAluno = async (id, autor) => {
   const usuario = await Usuario.findByPk(id, { include: [{ model: Matricula, include: [{ model: Mentoria, attributes: ["id", "nome"] }] }] });
   if (!usuario) throw erroHttp(404, "Aluno não encontrado.");
+  if (usuario.papel !== "ALUNO" && autor?.papel !== "ADMIN") throw erroHttp(403, "Só o administrador vê contas da equipe.");
   const [observacoes, avaliacoes, assinaturas, pagamentos, gamificacao, logs] = await Promise.all([
     ObservacaoAluno.findAll({ where: { usuarioId: id }, include: [{ model: Usuario, as: "autor", attributes: ["id", "nome"] }], order: [["createdAt", "DESC"]] }),
     Avaliacao.findAll({
@@ -222,7 +234,7 @@ export const detalheAluno = async (id) => {
     }),
   );
   return {
-    usuario,
+    usuario: ocultarSensiveis(usuario, autor),
     progresso,
     observacoes,
     avaliacoes: avaliacoes.map((a) => ({ ...a.get({ plain: true }), meta: a.Ciclo?.Meta ? rotuloMeta(a.Ciclo.Meta) : null })),
@@ -262,6 +274,7 @@ export const criarAluno = async (dados, autor) => {
 export const atualizarAluno = async (id, dados, autor) => {
   const usuario = await Usuario.findByPk(id);
   if (!usuario) throw erroHttp(404, "Aluno não encontrado.");
+  exigirAlvoPermitido(usuario, autor);
   const campos = camposAluno(dados);
   if (campos.email && campos.email !== usuario.email && (await Usuario.findOne({ where: { email: campos.email } }))) throw erroHttp(409, "Já existe um cadastro com este e-mail.");
   // Só o ADMIN muda papel (no antigo, qualquer admin promovia qualquer um pelo formulário de aluno).
@@ -273,19 +286,22 @@ export const atualizarAluno = async (id, dados, autor) => {
   return { usuario, alterados: Object.keys(campos).filter((k) => k !== "senhaHash" && antes[k] !== campos[k]) };
 };
 
-export const alterarStatusAluno = async (id, status) => {
+export const alterarStatusAluno = async (id, status, autor) => {
   if (!["ativo", "bloqueado"].includes(status)) throw erroHttp(422, "Status inválido.");
   const usuario = await Usuario.findByPk(id);
   if (!usuario) throw erroHttp(404, "Aluno não encontrado.");
+  exigirAlvoPermitido(usuario, autor);
+  if (usuario.id === autor?.id) throw erroHttp(422, "Você não pode bloquear a sua própria conta.");
   // Bloquear derruba as sessões abertas na hora.
   await usuario.update({ status, versaoSessao: status === "bloqueado" ? usuario.versaoSessao + 1 : usuario.versaoSessao });
   esquecerUsuario(usuario.id);
   return usuario;
 };
 
-export const linkRedefinicao = async (id, frontendUrl) => {
+export const linkRedefinicao = async (id, frontendUrl, autor) => {
   const usuario = await Usuario.findByPk(id);
   if (!usuario) throw erroHttp(404, "Aluno não encontrado.");
+  exigirAlvoPermitido(usuario, autor);
   const token = await gerarTokenRedefinicao(id);
   return { link: `${frontendUrl.replace(/\/$/, "")}/redefinir-senha?token=${token}`, validoPorHoras: 2 };
 };
@@ -296,7 +312,8 @@ export const salvarMatricula = async (usuarioId, { mentoriaId, status = "ativa",
   const existente = await Matricula.findOne({ where: { usuarioId, mentoriaId }, order: [["id", "DESC"]] });
   const hoje = hojeISO();
   if (existente) {
-    await existente.update({ status, dataFim: dataFim || (["cancelada", "concluida"].includes(status) ? hoje : null), observacoes: observacoes ?? existente.observacoes });
+    // editadaPainel: a sincronização com o sistema antigo deixa de mexer nela.
+    await existente.update({ status, dataFim: dataFim || (["cancelada", "concluida"].includes(status) ? hoje : null), observacoes: observacoes ?? existente.observacoes, editadaPainel: true });
     return existente;
   }
   return Matricula.create({ usuarioId, mentoriaId, status, dataInicio: hoje, dataFim, observacoes, origem: "admin" });
@@ -314,7 +331,7 @@ export const acaoNoCiclo = async (usuarioId, cicloId, acao, observacao) => {
     tentativa_extra: { tentativasExtras: progresso.tentativasExtras + 1 },
   }[acao];
   if (!mudancas) throw erroHttp(422, "Ação inválida.");
-  await progresso.update({ ...mudancas, observacaoAdmin: observacao || progresso.observacaoAdmin });
+  await progresso.update({ ...mudancas, observacaoAdmin: observacao || progresso.observacaoAdmin, editadoPainel: true });
   return progresso;
 };
 
@@ -322,6 +339,12 @@ export const adicionarObservacao = (usuarioId, autorId, texto) => {
   const t = String(texto || "").trim();
   if (!t) throw erroHttp(422, "Escreva a observação.");
   return ObservacaoAluno.create({ usuarioId, autorId, texto: t.slice(0, 5000) });
+};
+
+// Link de comunicado: caminho interno (/aluno/...) ou http(s); nada de "javascript:".
+const linkSeguro = (link) => {
+  const l = String(link || "").trim().slice(0, 300);
+  return /^\/(?!\/)/.test(l) || /^https?:\/\//i.test(l) ? l : null;
 };
 
 // Comunicado dentro da plataforma (sino de notificações) para um ou vários alunos.
@@ -332,7 +355,7 @@ export const enviarComunicado = async ({ titulo, mensagem, link, usuarioIds, men
   if (!ids.length && !mentoriaId) ids = (await Usuario.findAll({ where: { papel: "ALUNO", status: "ativo" }, attributes: ["id"], raw: true })).map((u) => u.id);
   ids = [...new Set(ids)];
   if (!ids.length) throw erroHttp(422, "Nenhum aluno encontrado para este envio.");
-  await Notificacao.bulkCreate(ids.map((usuarioId) => ({ usuarioId, tipo: "comunicado", titulo: titulo.trim().slice(0, 200), mensagem: mensagem?.slice(0, 5000), link: link?.slice(0, 300) || null })));
+  await Notificacao.bulkCreate(ids.map((usuarioId) => ({ usuarioId, tipo: "comunicado", titulo: titulo.trim().slice(0, 200), mensagem: mensagem?.slice(0, 5000), link: linkSeguro(link) })));
   return { enviados: ids.length };
 };
 

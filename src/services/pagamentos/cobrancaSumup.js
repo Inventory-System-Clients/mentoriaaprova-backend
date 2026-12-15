@@ -95,6 +95,7 @@ export const dadosDaCobranca = async (codigo) => {
   const { cobranca, assinatura, plano, usuario } = await carregar(codigo);
   // Enquanto o aluno espera na tela, confere no máximo a cada 8 s.
   if (cobranca.status === "pendente" && cobranca.tentativas?.length && Date.now() - (ultimaConferencia.get(cobranca.id) || 0) > 8000) {
+    if (ultimaConferencia.size > 5000) ultimaConferencia.clear();
     ultimaConferencia.set(cobranca.id, Date.now());
     await conferir(cobranca);
   }
@@ -113,10 +114,13 @@ export const dadosDaCobranca = async (codigo) => {
   };
 };
 
+// CPF da cobrança: o da conta, se for válido. Só grava o informado na página
+// quando a conta ainda não tem CPF (quem tem o link não troca o CPF de ninguém).
 const cpfInformado = async (usuario, cpf) => {
-  const c = somenteDigitos(cpf || usuario.cpf);
+  if (cpfValido(usuario.cpf)) return usuario.cpf;
+  const c = somenteDigitos(cpf);
   if (!cpfValido(c)) throw erroHttp(422, "Informe um CPF válido.");
-  if (c !== usuario.cpf) await usuario.update({ cpf: c });
+  await usuario.update({ cpf: c });
   return c;
 };
 
@@ -177,21 +181,30 @@ export const iniciarCartaoSalvo = async (codigo) => {
 };
 
 const cobrarComToken = async (cobranca, assinatura) => {
-  const n = (cobranca.tentativas?.length || 0) + 1;
-  const { checkoutId } = await sumup.cobrarCartaoSalvo({
-    referencia: `cobranca-${cobranca.id}-${n}`,
-    valorCentavos: cobranca.valorCentavos,
-    descricao: `Mentoria Aprova - ${cobranca.descricao}`,
-    clienteId: assinatura.clienteProvedorId,
-    token: assinatura.cartaoToken,
-    retornoWebhook: webhookUrl(),
-  });
-  await cobranca.update({ tentativas: [...(cobranca.tentativas || []), { checkoutId, metodo: "cartao_salvo", em: new Date().toISOString() }] });
-  return processarCheckoutSumup(checkoutId);
+  // Guarda a tentativa ANTES de cobrar: se a resposta da SumUp se perder,
+  // a conferência ainda encontra o checkout (e não cobra de novo no dia seguinte).
+  const checkout = await novaTentativa(cobranca, "cartao_salvo", { clienteId: assinatura.clienteProvedorId });
+  try {
+    await sumup.processarCheckout(checkout.id, { payment_type: "card", token: assinatura.cartaoToken, customer_id: assinatura.clienteProvedorId, credentials_on_file: { initiator: "merchant", usage: "recurring" } });
+  } catch (e) {
+    console.error(`[sumup] cobrança no cartão salvo (checkout ${checkout.id}):`, e.message);
+  }
+  return processarCheckoutSumup(checkout.id);
 };
 
-// Passo 2: guarda o cartão e cobra a mensalidade.
+// Passo 2: guarda o cartão e cobra a mensalidade (um clique por vez).
+const concluindo = new Set();
 export const concluirCartaoSalvo = async (codigo, checkoutId) => {
+  if (concluindo.has(codigo)) throw erroHttp(409, "Já estamos processando este cartão. Aguarde alguns segundos.");
+  concluindo.add(codigo);
+  try {
+    return await concluirCartaoSalvoInterno(codigo, checkoutId);
+  } finally {
+    concluindo.delete(codigo);
+  }
+};
+
+const concluirCartaoSalvoInterno = async (codigo, checkoutId) => {
   const { cobranca, assinatura } = await carregar(codigo);
   exigirAberta(cobranca);
   if (!(cobranca.tentativas || []).some((t) => t.checkoutId === checkoutId && t.metodo === "cadastro_cartao")) throw erroHttp(404, "Cadastro de cartão não encontrado.");

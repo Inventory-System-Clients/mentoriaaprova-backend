@@ -65,6 +65,11 @@ export const iniciar = async (usuario, cicloId) => {
   const minimo = Number(ciclo.percentualMinimo ?? regras.percentualMinimoAvaliacao);
 
   return sequelize.transaction(async (transaction) => {
+    // Dois cliques ao mesmo tempo não abrem duas provas: trava por aluno×etapa
+    // e confere de novo dentro da transação.
+    await sequelize.query("SELECT pg_advisory_xact_lock(:a, :b)", { replacements: { a: usuario.id, b: ciclo.id }, transaction });
+    const jaAberta = await Avaliacao.findOne({ where: { usuarioId: usuario.id, cicloId, status: "aberta" }, transaction });
+    if (jaAberta) return { avaliacaoId: jaAberta.id, retomada: true };
     const questoes = await sortearQuestoes({ usuarioId: usuario.id, ciclo, banca: mentoria?.banca, transaction });
     if (!questoes.length) throw erroHttp(409, "Ainda não há questões cadastradas para esta etapa. A equipe já foi avisada.");
     const anteriores = await Avaliacao.count({ where: { usuarioId: usuario.id, cicloId }, transaction });

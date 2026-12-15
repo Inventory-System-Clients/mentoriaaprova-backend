@@ -86,6 +86,8 @@ export const ciclo = async ({ forcar = false } = {}) => {
   if (!dentroDaJanela(new Date(), cfg.horaInicio, cfg.horaFim)) return { foraDoHorario: true };
   rodando = true;
   try {
+    // "enviando" esquecida (servidor reiniciou no meio): pode ou não ter saído; não reenvia sozinha.
+    await MensagemWhatsapp.update({ status: "erro", erro: "Interrompida durante o envio; confira antes de reenviar" }, { where: { status: "enviando", updatedAt: { [Op.lt]: new Date(Date.now() - 15 * 60_000) } } });
     // Pendentes velhas perdem o sentido ("faz 3 dias…" enviada uma semana depois).
     await MensagemWhatsapp.update({ status: "cancelada", erro: "Expirou na fila" }, { where: { status: "pendente", createdAt: { [Op.lt]: new Date(Date.now() - 36 * 3_600_000) } } });
     const { plano } = cfg.ativo || forcar ? await planejar() : { plano: [] };
@@ -113,6 +115,10 @@ export const ciclo = async ({ forcar = false } = {}) => {
 };
 
 const enviarUma = async (m, simulacao) => {
+  // Reserva a mensagem: se outra instância (ou outro ciclo) já pegou, pula.
+  const [reservadas] = await MensagemWhatsapp.update({ status: "enviando" }, { where: { id: m.id, status: "pendente" } });
+  if (!reservadas) return false;
+  await m.reload();
   // O aluno pode ter desligado depois de a mensagem entrar na fila.
   if (m.usuarioId && m.tipo !== "teste" && !m.tipo.startsWith("cobranca")) {
     const u = await Usuario.findByPk(m.usuarioId, { attributes: ["preferencias", "status"] });

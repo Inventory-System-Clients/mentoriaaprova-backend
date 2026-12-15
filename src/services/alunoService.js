@@ -112,10 +112,22 @@ export const painelInicial = async (usuario) => {
 
 // Aulas que o usuário pode ver: ligadas a mentorias em que tem matrícula ativa
 // (no sistema antigo qualquer aluno logado abria a aula de qualquer mentoria).
+// Ids das mentorias com matrícula ativa (consulta leve; a trilha completa é cara
+// e era montada a cada batida de progresso do vídeo).
+export const mentoriaIdsAtivas = async (usuarioId) => {
+  const hoje = hojeISO();
+  const linhas = await Matricula.findAll({
+    where: { usuarioId, status: "ativa", [Op.or]: [{ dataFim: null }, { dataFim: { [Op.gte]: hoje } }] },
+    attributes: ["mentoriaId"],
+    raw: true,
+  });
+  return [...new Set(linhas.map((l) => l.mentoriaId))];
+};
+
 const recursosPermitidos = async (usuario, filtro = {}) => {
   const where = { ...filtro };
   if (!ehEquipe(usuario)) {
-    const ids = (await mentoriasDoAluno(usuario.id)).map((m) => m.id);
+    const ids = await mentoriaIdsAtivas(usuario.id);
     where[Op.or] = [{ mentoriaId: ids.length ? ids : [0] }, { mentoriaId: null }];
   }
   return RecursoVinculo.findAll({ where, raw: true });
@@ -161,7 +173,7 @@ export const obterAula = async (usuario, aulaId) => {
   const aula = await Aula.findByPk(aulaId, { include: [{ model: Recurso, include: [{ model: RecursoVinculo, as: "vinculos" }] }] });
   if (!aula || aula.status !== "ativo" || aula.Recurso?.status !== "ativo") throw erroHttp(404, "Aula não encontrada.");
   if (!ehEquipe(usuario)) {
-    const permitidas = new Set((await mentoriasDoAluno(usuario.id)).map((m) => m.id));
+    const permitidas = new Set(await mentoriaIdsAtivas(usuario.id));
     const ok = aula.Recurso.vinculos.some((v) => v.mentoriaId === null || permitidas.has(v.mentoriaId));
     if (!ok) throw erroHttp(403, "Esta aula não faz parte das suas mentorias.");
   }
@@ -182,6 +194,7 @@ export const obterAula = async (usuario, aulaId) => {
     anterior: irmas[i - 1] ? { id: irmas[i - 1].id, titulo: irmas[i - 1].titulo } : null,
     proxima: irmas[i + 1] ? { id: irmas[i + 1].id, titulo: irmas[i + 1].titulo } : null,
     lista: irmas.map((a) => ({ id: a.id, titulo: a.titulo })),
+    duracaoSegundos: aula.duracaoSegundos || null,
     progresso: { percentual: progresso?.percentual || 0, posicaoSegundos: progresso?.posicaoSegundos || 0, concluida: Boolean(progresso?.concluida) },
     marcaDagua: plataforma.marcaDaguaVideo ? marcaDagua(usuario) : null,
   };
@@ -200,14 +213,20 @@ export const registrarProgressoVideo = async (usuario, aulaId, { posicaoSegundos
   const aula = await obterAula(usuario, aulaId);
   if (!aula.videoId) throw erroHttp(409, "Aula sem vídeo.");
   const config = await lerGrupo("progressao");
-  const duracao = Math.max(0, Math.min(Number(duracaoSegundos) || 0, 6 * 3600));
+  const informada = Math.max(0, Math.min(Number(duracaoSegundos) || 0, 6 * 3600));
+  // Duração: a maior já informada para este vídeo (por qualquer aluno) vale.
+  // Assim ninguém "encurta" a aula para concluir em segundos.
+  const duracao = Math.max(informada, aula.duracaoSegundos || 0);
+  if (informada > (aula.duracaoSegundos || 0)) await Aula.update({ duracaoSegundos: informada }, { where: { videoId: aula.videoId, [Op.or]: [{ duracaoSegundos: null }, { duracaoSegundos: { [Op.lt]: informada } }] } });
   const posicao = Math.max(0, Math.min(Number(posicaoSegundos) || 0, duracao || 6 * 3600));
   const [registro, criado] = await VideoProgresso.findOrCreate({ where: { usuarioId: usuario.id, videoId: aula.videoId }, defaults: { usuarioId: usuario.id, videoId: aula.videoId } });
-  const decorrido = criado ? 30 : Math.ceil((Date.now() - registro.updatedAt.getTime()) / 1000) + 5;
+  // Só conta o tempo real desde a última batida (a primeira apenas registra).
+  const decorrido = criado ? 0 : Math.ceil((Date.now() - registro.updatedAt.getTime()) / 1000) + 2;
   // Até 2x (vídeo acelerado).
   const incremento = Math.max(0, Math.min(Number(segundosAssistidos) || 0, decorrido * 2, 120));
-  const assistidos = registro.segundosAssistidos + incremento;
   const dur = Math.max(registro.duracaoSegundos, duracao);
+  // Rever a aula não soma além da duração (o ranking usa esse tempo).
+  const assistidos = dur ? Math.min(registro.segundosAssistidos + incremento, dur) : registro.segundosAssistidos + incremento;
   const percentual = dur ? Math.min(100, Math.round((assistidos / dur) * 100)) : 0;
   const concluiuAgora = !registro.concluida && percentual >= config.percentualVideoConcluido;
   await registro.update({ segundosAssistidos: assistidos, posicaoSegundos: posicao, duracaoSegundos: dur, percentual: Math.max(registro.percentual, percentual), concluida: registro.concluida || concluiuAgora });
@@ -222,6 +241,7 @@ export const registrarProgressoVideo = async (usuario, aulaId, { posicaoSegundos
 
 export const marcarAulaConcluida = async (usuario, aulaId) => {
   const aula = await obterAula(usuario, aulaId);
+  if (!aula.videoId) throw erroHttp(409, "Esta aula ainda não tem vídeo.");
   const [registro] = await VideoProgresso.findOrCreate({ where: { usuarioId: usuario.id, videoId: aula.videoId }, defaults: { usuarioId: usuario.id, videoId: aula.videoId } });
   const config = await lerGrupo("progressao");
   // "Marcar como concluída" só vale depois de assistir boa parte (senão vira atalho).

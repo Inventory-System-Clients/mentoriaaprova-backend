@@ -72,7 +72,11 @@ router.post("/questoes/:id/reportar", limitar({ chave: "reporte", janelaMs: 60 *
 
 router.get("/desempenho", rota(async (req, res) => res.json(await aluno.desempenho(req.usuario.id))));
 router.get("/gamificacao", rota(async (req, res) => res.json(await gamificacao.resumo(req.usuario.id))));
-router.get("/ranking", rota(async (req, res) => res.json(await gamificacao.ranking({ mentoriaId: req.query.mentoriaId ? id(req.query.mentoriaId) : null }))));
+router.get("/ranking", rota(async (req, res) => {
+  const mentoriaId = req.query.mentoriaId ? id(req.query.mentoriaId) : null;
+  if (mentoriaId) await garantirAcesso(req.usuario, mentoriaId);
+  res.json(await gamificacao.ranking({ mentoriaId, usuarioId: req.usuario.id }));
+}));
 
 router.get("/notificacoes", rota(async (req, res) => res.json(await Notificacao.findAll({ where: { usuarioId: req.usuario.id }, order: [["createdAt", "DESC"]], limit: 50 }))));
 router.post("/notificacoes/lidas", rota(async (req, res) => {
@@ -90,7 +94,13 @@ router.put("/perfil", rota(async (req, res) => {
   const campos = {};
   if (dados.nome !== undefined) campos.nome = String(dados.nome).trim().slice(0, 255) || undefined;
   if (dados.telefone !== undefined) campos.telefone = somenteDigitos(dados.telefone).slice(0, 20) || null;
-  if (dados.preferencias && typeof dados.preferencias === "object") campos.preferencias = dados.preferencias;
+  // Preferências: só chaves conhecidas, mescladas com as atuais (não apaga o resto).
+  if (dados.preferencias && typeof dados.preferencias === "object") {
+    const atual = (await Usuario.findByPk(req.usuario.id, { attributes: ["preferencias"] }))?.preferencias || {};
+    const permitidas = ["whatsappAprovinho", "tema", "somAtivo"];
+    const novas = Object.fromEntries(Object.entries(dados.preferencias).filter(([k, v]) => permitidas.includes(k) && ["boolean", "string"].includes(typeof v)).map(([k, v]) => [k, typeof v === "string" ? v.slice(0, 40) : v]));
+    campos.preferencias = { ...atual, ...novas };
+  }
   if (dados.aceitarLgpd) campos.consentimentoLgpdEm = new Date();
   await Usuario.update(campos, { where: { id: req.usuario.id } });
   res.json({ ok: true });

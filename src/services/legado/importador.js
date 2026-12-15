@@ -107,14 +107,16 @@ const importarUsuarios = async (resumo) => {
   });
   const comSenha = linhas.filter((l) => l.senhaHash);
   const semSenha = linhas.filter((l) => !l.senhaHash);
-  await upsert(Usuario, comSenha, { excluirDoUpdate: ["id", "createdAt", "ultimoAcessoEm"] });
+  // Bloqueio e papel são decididos na plataforma nova depois da importação.
+  await upsert(Usuario, comSenha, { excluirDoUpdate: ["id", "createdAt", "ultimoAcessoEm", "status", "papel"] });
   // Já entraram na plataforma nova: a senha atual (bcrypt) fica intocada. O valor
   // abaixo só satisfaz o NOT NULL do INSERT; a linha sempre existe e senhaHash
   // está fora do UPDATE, então ele nunca é gravado.
   await upsert(
     Usuario,
     semSenha.map((l) => ({ ...l, senhaHash: "!", senhaFormato: "bcrypt" })),
-    { excluirDoUpdate: ["id", "createdAt", "ultimoAcessoEm", "senhaHash", "senhaFormato"] },
+    // Quem já entrou aqui cuida do próprio cadastro (telefone, CPF, endereço…).
+    { excluirDoUpdate: ["id", "createdAt", "ultimoAcessoEm", "senhaHash", "senhaFormato", "status", "papel", "nome", "email", "telefone", "cpf", "endereco"] },
   );
   resumo.usuarios = { lidos: linhas.length, conflitosEmail: conflitos };
   return { mapaAlunoId };
@@ -228,7 +230,7 @@ const importarMatriculas = async (resumo, mapaAlunoId) => {
   // controlada pelo pagamento: o sistema antigo não altera mais status nem
   // datas dela (senão o aluno pagava e perdia o acesso na sincronização
   // seguinte, se lá a matrícula estivesse vencida).
-  const daAssinatura = new Set((await Matricula.findAll({ where: { assinaturaId: { [Op.ne]: null } }, attributes: ["id"], raw: true })).map((m) => m.id));
+  const daAssinatura = new Set((await Matricula.findAll({ where: { [Op.or]: [{ assinaturaId: { [Op.ne]: null } }, { editadaPainel: true }] }, attributes: ["id"], raw: true })).map((m) => m.id));
   const doLegado = linhas.filter((m) => !daAssinatura.has(m.id));
   await upsert(Matricula, doLegado, { excluirDoUpdate: ["id", "createdAt", "assinaturaId"] });
   await marcarRemovidos(Matricula, [...linhas.map((m) => m.id), ...daAssinatura]);
@@ -384,8 +386,10 @@ const importarProgresso = async (resumo, mapaAlunoId) => {
     atual.melhorPercentual = Math.max(atual.melhorPercentual, p.melhorPercentual);
     atual.tentativasUsadas = Math.max(atual.tentativasUsadas, p.tentativasUsadas);
   }
-  // Não rebaixa o que a plataforma nova já registrou (aprovações feitas aqui).
-  const lista = [...melhores.values()];
+  // Não rebaixa o que a plataforma nova já registrou (aprovações feitas aqui)
+  // e não toca no que a equipe decidiu no painel.
+  const editados = new Set((await ProgressoCiclo.findAll({ where: { editadoPainel: true }, attributes: ["usuarioId", "cicloId"], raw: true })).map((p) => `${p.usuarioId}:${p.cicloId}`));
+  const lista = [...melhores.values()].filter((p) => !editados.has(`${p.usuarioId}:${p.cicloId}`));
   const atuais = new Map((await ProgressoCiclo.findAll({ attributes: ["usuarioId", "cicloId", "aprovado", "melhorPercentual", "tentativasUsadas", "origem"], raw: true }))
     .map((p) => [`${p.usuarioId}:${p.cicloId}`, p]));
   for (const p of lista) {

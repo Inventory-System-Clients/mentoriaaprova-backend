@@ -34,8 +34,8 @@ router.get("/risco", exigir("alunos:ver"), rota(async (_req, res) => res.json(aw
 router.get("/gargalos", exigir("relatorios:ver"), rota(async (_req, res) => res.json(await admin.gargalos(50))));
 
 // -------------------------------------------------------------------- alunos
-router.get("/alunos", exigir("alunos:ver"), rota(async (req, res) => res.json(await admin.listarAlunos(req.query))));
-router.get("/alunos/:id", exigir("alunos:ver"), rota(async (req, res) => res.json(await admin.detalheAluno(id(req.params.id)))));
+router.get("/alunos", exigir("alunos:ver"), rota(async (req, res) => res.json(await admin.listarAlunos(req.query, req.usuario))));
+router.get("/alunos/:id", exigir("alunos:ver"), rota(async (req, res) => res.json(await admin.detalheAluno(id(req.params.id), req.usuario))));
 router.post("/alunos", exigir("alunos:editar"), rota(async (req, res) => {
   const usuario = await admin.criarAluno(req.body || {}, req.usuario);
   auditar(req, "CRIAR_ALUNO", "Usuario", usuario.id, { email: usuario.email, mentorias: req.body?.mentoriaIds });
@@ -47,12 +47,12 @@ router.put("/alunos/:id", exigir("alunos:editar"), rota(async (req, res) => {
   res.json({ ok: true });
 }));
 router.post("/alunos/:id/status", exigir("alunos:editar"), rota(async (req, res) => {
-  const u = await admin.alterarStatusAluno(id(req.params.id), req.body?.status);
+  const u = await admin.alterarStatusAluno(id(req.params.id), req.body?.status, req.usuario);
   auditar(req, req.body?.status === "bloqueado" ? "BLOQUEAR_ALUNO" : "DESBLOQUEAR_ALUNO", "Usuario", u.id, { motivo: req.body?.motivo });
   res.json({ ok: true });
 }));
 router.post("/alunos/:id/link-senha", exigir("alunos:editar"), rota(async (req, res) => {
-  const r = await admin.linkRedefinicao(id(req.params.id), env.frontendUrls[0] || "");
+  const r = await admin.linkRedefinicao(id(req.params.id), env.frontendUrls[0] || "", req.usuario);
   auditar(req, "GERAR_LINK_SENHA", "Usuario", req.params.id);
   res.json(r);
 }));
@@ -218,7 +218,7 @@ router.post("/alunos/:id/link-pagamento", exigir("alunos:editar"), rota(async (r
   res.json(r);
 }));
 router.post("/assinaturas/:id/cancelar", exigir("financeiro:editar"), rota(async (req, res) => {
-  const a = await financeiro.cancelar(req.usuario, id(req.params.id));
+  const a = await financeiro.cancelar(req.usuario, id(req.params.id), { comoEquipe: true });
   auditar(req, "CANCELAR_ASSINATURA", "Assinatura", a.id, {});
   res.json(a);
 }));

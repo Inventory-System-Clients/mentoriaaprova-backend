@@ -1,4 +1,5 @@
 import { Op, fn, col } from "sequelize";
+import { somarDias } from "./pagamentos/periodos.js";
 import { XpEvento, ConquistaUsuario, Avaliacao, AvaliacaoQuestao, ProgressoCiclo } from "../models/index.js";
 import { lerGrupo } from "./configuracaoService.js";
 import { hojeISO } from "./progressaoService.js";
@@ -122,10 +123,10 @@ export const verificarConquistas = async (usuarioId, { notaMaxima = false } = {}
   return CONQUISTAS.filter((c) => novas.includes(c.codigo));
 };
 
-export const ranking = async ({ mentoriaId, dias = 30, limite = 20 }) => {
+export const ranking = async ({ mentoriaId, dias = 30, limite = 20, usuarioId = null }) => {
   const config = await lerGrupo("gamificacao");
   if (!config.rankingAtivo) return { ativo: false, itens: [] };
-  const desde = new Date(Date.now() - dias * 86400_000).toISOString().slice(0, 10);
+  const desde = somarDias(hojeISO(), -(dias - 1));
   const { sequelize } = XpEvento;
   const [linhas] = await sequelize.query(
     `SELECT u.id, u.nome, SUM(x.pontos)::int AS xp
@@ -140,5 +141,5 @@ export const ranking = async ({ mentoriaId, dias = 30, limite = 20 }) => {
     const partes = String(nome || "").trim().split(/\s+/);
     return partes.length > 1 ? `${partes[0]} ${partes[partes.length - 1][0]}.` : partes[0];
   };
-  return { ativo: true, dias, itens: linhas.map((l, i) => ({ posicao: i + 1, usuarioId: l.id, nome: nomePublico(l.nome), xp: l.xp })) };
+  return { ativo: true, dias, itens: linhas.map((l, i) => ({ posicao: i + 1, eu: l.id === usuarioId, nome: nomePublico(l.nome), xp: l.xp })) };
 };

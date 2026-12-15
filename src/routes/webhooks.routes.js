@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { processarWebhook } from "../services/financeiroService.js";
 import { processarCheckoutSumup } from "../services/pagamentos/cobrancaSumup.js";
+import { limitar } from "../middlewares/limite.js";
 
 const router = Router();
 
@@ -20,7 +21,7 @@ router.post("/mercadopago", async (req, res) => {
 // SumUp: o corpo traz só { event_type, id }, sem assinatura. Nada é liberado
 // pelo corpo: o checkout é consultado na API da SumUp. Erro → 500 e a SumUp
 // reenvia (1 min, 5 min, 20 min, 2 h).
-router.post("/sumup", async (req, res) => {
+router.post("/sumup", limitar({ chave: "webhook-sumup", janelaMs: 60_000, maximo: 120 }), async (req, res) => {
   const id = req.body?.id;
   if (req.body?.event_type !== "CHECKOUT_STATUS_CHANGED" || !id || !/^[\w-]{6,80}$/.test(String(id))) return res.json({ ok: true, ignorado: true });
   try {
