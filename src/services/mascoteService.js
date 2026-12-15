@@ -1,7 +1,9 @@
 import { sequelize } from "../database/connection.js";
 import { VisitaDia } from "../models/index.js";
 import { lerGrupo } from "./configuracaoService.js";
-import { resumo as resumoGamificacao } from "./gamificacaoService.js";
+import { resumo as resumoGamificacao, verificarConquistas, vitrine as vitrineDe, nivelDe, xpTotal } from "./gamificacaoService.js";
+import { Usuario } from "../models/index.js";
+import { visualAtual, guardaRoupa, validarVisual, NOME_PARTE } from "./mascote/visual.js";
 import { mentoriasDoAluno } from "./alunoService.js";
 import { hojeISO } from "./progressaoService.js";
 import { calcularHumor } from "./mascote/humor.js";
@@ -19,11 +21,38 @@ const menosDias = (iso, n) => {
 // Registra a visita do dia (uma linha por aluno por dia; repetidas são ignoradas).
 const registrarVisita = (usuarioId, dia) => VisitaDia.bulkCreate([{ usuarioId, dia }], { ignoreDuplicates: true }).catch(() => {});
 
+// Aparência do Aprovinho deste aluno: roupa (liberada por nível) e o que já ganhou.
+export const aparencia = async (usuarioId) => {
+  const [u, xp, vit] = await Promise.all([
+    Usuario.findByPk(usuarioId, { attributes: ["preferencias"] }),
+    xpTotal(usuarioId),
+    vitrineDe(usuarioId),
+  ]);
+  const { nivel } = nivelDe(xp);
+  return { nivel, visual: visualAtual(u?.preferencias, nivel), vitrine: vit };
+};
+
+export const guardaRoupaDoAluno = async (usuarioId) => {
+  const { nivel, visual } = await aparencia(usuarioId);
+  return { nivel, visual, itens: guardaRoupa(nivel), partes: NOME_PARTE };
+};
+
+export const vestir = async (usuarioId, dados) => {
+  const u = await Usuario.findByPk(usuarioId, { attributes: ["id", "preferencias"] });
+  const { nivel } = nivelDe(await xpTotal(usuarioId));
+  const novo = validarVisual(dados, nivel);
+  const atual = u.preferencias || {};
+  await u.update({ preferencias: { ...atual, mascoteVisual: { ...(atual.mascoteVisual || {}), ...novo } } });
+  return { visual: visualAtual(u.preferencias, nivel) };
+};
+
 export const estadoDoMascote = async (usuario) => {
   const config = await lerGrupo("gamificacao");
-  if (!config.mascoteAtivo) return { ativo: false };
   const hoje = hojeISO();
+  // A visita conta para a presença do mês mesmo com o mascote desligado.
   await registrarVisita(usuario.id, hoje);
+  await verificarConquistas(usuario.id).catch((e) => console.error("[conquistas]", e.message));
+  if (!config.mascoteAtivo) return { ativo: false };
   const [[sinais], [visitas], gam, mentorias] = await Promise.all([
     q(
       `SELECT
@@ -58,9 +87,11 @@ export const estadoDoMascote = async (usuario) => {
   const acao = proxima
     ? { rotulo: r.humor === "saudade" || r.humor === "triste" ? "Voltar a estudar" : "Próxima etapa", detalhe: proxima.proximoPasso.ciclo?.titulo || proxima.nome, link: `/aluno/mentorias/${proxima.id}?ciclo=${proxima.proximoPasso.ciclo?.id || ""}` }
     : { rotulo: "Ver aulas", detalhe: null, link: "/aluno/aulas-gravadas" };
+  const visual = await aparencia(usuario.id);
   return {
     ativo: true,
     ...r,
+    ...visual,
     sinais: { sequencia: s.sequencia, aulas7: s.aulas7, provas7: s.provas7, media7: s.media7, visitas7: s.visitas7, diasSemEstudo: s.diasSemEstudo, metaDiaria: gam.metaDiaria },
     acao,
     dia: hoje,

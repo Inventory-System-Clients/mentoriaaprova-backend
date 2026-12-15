@@ -1,6 +1,6 @@
 import { Op } from "sequelize";
 import { sequelize } from "../../database/connection.js";
-import { INICIO_IDS_NOVOS, ajustarSequencias } from "../../database/migrate.js";
+import { INICIO_IDS_NOVOS, INICIO_IDS_AULAS_NOVAS, ajustarSequencias } from "../../database/migrate.js";
 import {
   Usuario, Carreira, Mentoria, Disciplina, Conteudo, DisciplinaConteudo, Meta, MetaDisciplina, MetaDisciplinaConteudo,
   Ciclo, CicloConteudo, Matricula, ProgressoCiclo, Recurso, RecursoVinculo, Aula, VideoProgresso,
@@ -36,12 +36,28 @@ const upsert = async (Model, linhas, { conflito = ["id"], excluirDoUpdate = ["id
   return linhas.length;
 };
 
-// Marca como removidos os registros vindos do antigo que não existem mais lá.
+// Campo que marca o que a equipe alterou no painel (Mentoria/Meta: editadaPainel;
+// Ciclo/Recurso: editadoPainel). Esses registros ficam como a equipe deixou.
+const campoEditado = (Model) => ["editadaPainel", "editadoPainel"].find((c) => Model.rawAttributes[c]);
+const idsEditados = async (Model) => {
+  const campo = campoEditado(Model);
+  if (!campo) return new Set();
+  return new Set((await Model.findAll({ where: { [campo]: true }, attributes: ["id"], raw: true })).map((r) => r.id));
+};
+// Tira das linhas do antigo as que a equipe já alterou aqui.
+const semEditados = async (Model, linhas) => {
+  const editados = await idsEditados(Model);
+  return editados.size ? linhas.filter((l) => !editados.has(l.id)) : linhas;
+};
+
+// Marca como removidos os registros vindos do antigo que não existem mais lá
+// (menos os alterados no painel, que passaram a ser da plataforma nova).
 const marcarRemovidos = async (Model, idsVistos, campoStatus = "status") => {
   if (!Model.rawAttributes[campoStatus]) return 0;
+  const campo = campoEditado(Model);
   const [qtd] = await Model.update(
     { [campoStatus]: "removido_legado" },
-    { where: { id: { [Op.lt]: INICIO_IDS_NOVOS, [Op.notIn]: idsVistos.length ? idsVistos : [0] }, [campoStatus]: { [Op.ne]: "removido_legado" } } },
+    { where: { id: { [Op.lt]: INICIO_IDS_NOVOS, [Op.notIn]: idsVistos.length ? idsVistos : [0] }, [campoStatus]: { [Op.ne]: "removido_legado" }, ...(campo ? { [campo]: false } : {}) } },
   );
   return qtd;
 };
@@ -140,10 +156,10 @@ const importarEstrutura = async (resumo, midias) => {
   await upsert(Carreira, carreiras.map((c) => ({ id: int(c.id), nome: c.nome, descricao: texto(c.descricao), imagemUrl: img(c.imagem_id), nivelConcurso: texto(c.nivel_concurso), status: c.status || "ativa" })));
   await marcarRemovidos(Carreira, carreiras.map((c) => int(c.id)));
 
-  await upsert(Mentoria, mentorias.map((m) => ({
+  await upsert(Mentoria, await semEditados(Mentoria, mentorias.map((m) => ({
     id: int(m.id), carreiraId: int(m.carreira_id), nome: m.nome, descricao: texto(m.descricao), imagemUrl: img(m.imagem_id), imagemVerticalUrl: img(m.imagem_vertical_id),
     banca: texto(m.banca), cargo: texto(m.cargo), nivelConcurso: texto(m.nivel_concurso), tipo: m.tipo_mentoria || "completa", status: m.status || "ativa",
-  })), { excluirDoUpdate: ["id", "createdAt", "regras", "professorId", "videoApresentacao", "faq"] });
+  }))), { excluirDoUpdate: ["id", "createdAt", "regras", "professorId", "videoApresentacao", "faq", "editadaPainel"] });
   await marcarRemovidos(Mentoria, mentorias.map((m) => int(m.id)));
 
   await upsert(Disciplina, disciplinas.map((d) => ({ id: int(d.id), nome: d.nome, descricao: texto(d.descricao), cor: texto(d.cor), imagemUrl: img(d.imagem_horizontal_id) || img(d.imagem_id), status: d.status || "ativo" })));
@@ -158,7 +174,7 @@ const importarEstrutura = async (resumo, midias) => {
   await marcarRemovidos(DisciplinaConteudo, dc.map((r) => int(r.id)));
 
   const metas = await lerTudo("ma_metas");
-  await upsert(Meta, metas.map((m) => ({ id: int(m.id), mentoriaId: int(m.mentoria_id), numero: intOuZero(m.numero), ordem: intOuZero(m.ordem), titulo: texto(m.titulo), descricao: texto(m.descricao), status: m.status || "ativa" })));
+  await upsert(Meta, await semEditados(Meta, metas.map((m) => ({ id: int(m.id), mentoriaId: int(m.mentoria_id), numero: intOuZero(m.numero), ordem: intOuZero(m.ordem), titulo: texto(m.titulo), descricao: texto(m.descricao), status: m.status || "ativa" }))), { excluirDoUpdate: ["id", "createdAt", "editadaPainel"] });
   await marcarRemovidos(Meta, metas.map((m) => int(m.id)));
 
   const md = await lerTudo("ma_meta_disciplinas");
@@ -173,11 +189,12 @@ const importarEstrutura = async (resumo, midias) => {
   // max_tentativas do antigo eram sempre 80/3 regravados pelo gerador, então
   // não são copiados: valem as regras administráveis (mentoria / global).
   const ciclos = await lerTudo("ma_ciclos");
-  await upsert(Ciclo, ciclos.map((c) => ({
+  const ciclosEditados = await idsEditados(Ciclo);
+  await upsert(Ciclo, ciclos.filter((c) => !ciclosEditados.has(int(c.id))).map((c) => ({
     id: int(c.id), mentoriaId: int(c.mentoria_id), metaId: int(c.meta_id), metaDisciplinaId: int(c.meta_disciplina_id), disciplinaId: int(c.disciplina_id),
     conteudoId: int(c.conteudo_id) || null, tipo: c.tipo_ciclo || "conteudo", titulo: texto(c.titulo), questoesPrevistas: intOuZero(c.questoes_previstas),
     ordem: intOuZero(c.ordem), status: c.status === "arquivado" ? "arquivado" : "ativo",
-  })), { excluirDoUpdate: ["id", "createdAt", "percentualMinimo", "maxTentativas"] });
+  })), { excluirDoUpdate: ["id", "createdAt", "percentualMinimo", "maxTentativas", "editadoPainel"] });
   await marcarRemovidos(Ciclo, ciclos.map((c) => int(c.id)));
 
   // Conteúdos de cada ciclo: a tabela não tem status e vem inteira. Quando o
@@ -188,14 +205,15 @@ const importarEstrutura = async (resumo, midias) => {
   const porPar = new Map();
   for (const r of cc) {
     const linha = { id: int(r.id), cicloId: int(r.ciclo_id), conteudoId: int(r.conteudo_id), disciplinaId: int(r.disciplina_id), quantidadeQuestoes: intOuZero(r.quantidade_questoes), ordem: intOuZero(r.ordem) };
-    if (!linha.id || !linha.cicloId || !linha.conteudoId) continue;
+    if (!linha.id || !linha.cicloId || !linha.conteudoId || ciclosEditados.has(linha.cicloId)) continue;
     const par = `${linha.cicloId}:${linha.conteudoId}`;
     if (!porPar.has(par) || porPar.get(par).id < linha.id) porPar.set(par, linha);
   }
   const ccLinhas = [...porPar.values()];
   if (ccLinhas.length) {
     await sequelize.transaction(async (transaction) => {
-      await CicloConteudo.destroy({ where: { id: { [Op.lt]: INICIO_IDS_NOVOS, [Op.notIn]: ccLinhas.map((l) => l.id) } }, transaction });
+      // Os conteúdos das etapas alteradas no painel ficam como a equipe deixou.
+      await CicloConteudo.destroy({ where: { id: { [Op.lt]: INICIO_IDS_NOVOS, [Op.notIn]: ccLinhas.map((l) => l.id) }, ...(ciclosEditados.size ? { cicloId: { [Op.notIn]: [...ciclosEditados] } } : {}) }, transaction });
       for (let i = 0; i < ccLinhas.length; i += LOTE) {
         await CicloConteudo.bulkCreate(ccLinhas.slice(i, i + LOTE), {
           updateOnDuplicate: ["cicloId", "conteudoId", "disciplinaId", "quantidadeQuestoes", "ordem", "updatedAt"], validate: false, hooks: false, transaction,
@@ -450,7 +468,7 @@ const importarVideoaulas = async (resumo) => {
     }
   });
 
-  await upsert(Recurso, recursos);
+  await upsert(Recurso, await semEditados(Recurso, recursos), { excluirDoUpdate: ["id", "createdAt", "editadoPainel"] });
   await marcarRemovidos(Recurso, recursos.map((r) => r.id));
   await sequelize.transaction(async (transaction) => {
     await RecursoVinculo.destroy({ where: { recursoId: { [Op.lt]: INICIO_IDS_NOVOS } }, transaction });
@@ -459,7 +477,8 @@ const importarVideoaulas = async (resumo) => {
   // Aulas alteradas no painel ficam como a equipe deixou.
   const editadas = new Set((await Aula.findAll({ where: { editadaPainel: true }, attributes: ["id"], raw: true })).map((a) => a.id));
   await upsert(Aula, aulas.filter((a) => !editadas.has(a.id)), { excluirDoUpdate: ["id", "createdAt", "duracaoSegundos", "editadaPainel"] });
-  await Aula.update({ status: "removido_legado" }, { where: { id: { [Op.lt]: INICIO_IDS_NOVOS, [Op.notIn]: aulas.map((a) => a.id).concat(0) } } });
+  // Aulas antigas vão até ~id do post × 1000; as do painel começam em INICIO_IDS_AULAS_NOVAS.
+  await Aula.update({ status: "removido_legado" }, { where: { id: { [Op.lt]: INICIO_IDS_AULAS_NOVAS, [Op.notIn]: aulas.map((a) => a.id).concat(0) }, editadaPainel: false, status: { [Op.ne]: "removido_legado" } } });
   resumo.videoaulas = { grupos: recursos.length, aulas: aulas.length, semVideo: aulas.filter((a) => !a.videoId).length };
 };
 

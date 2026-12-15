@@ -202,7 +202,7 @@ export const finalizar = async (usuario, avaliacaoId, { automatica = false } = {
     return { avaliacao, percentual, aprovado, acertos, total, minimo, primeiraAprovacao, xp, usuarioId: avaliacao.usuarioId };
   });
 
-  const conquistas = await verificarConquistas(resultado.usuarioId, { notaMaxima: resultado.percentual === 100 && resultado.total >= 10 });
+  const conquistas = await verificarConquistas(resultado.usuarioId, { notaMaxima: resultado.percentual === 100 && resultado.total >= 10, forcar: true });
   return {
     avaliacaoId: resultado.avaliacao.id,
     percentual: resultado.percentual,

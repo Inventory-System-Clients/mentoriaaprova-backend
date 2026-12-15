@@ -38,6 +38,8 @@ export const Mentoria = sequelize.define(
     // apresentação (id do YouTube) e dúvidas frequentes [{ pergunta, resposta }].
     videoApresentacao: DataTypes.STRING(120),
     faq: { type: DataTypes.JSONB, allowNull: false, defaultValue: [] },
+    // Nome, descrição etc. alterados no painel: a sincronização não sobrescreve.
+    editadaPainel: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   },
   { tableName: "mentorias", name: { singular: "Mentoria", plural: "Mentorias" }, indexes: [{ fields: ["status"] }, { fields: ["carreira_id"] }] },
 );
@@ -62,7 +64,7 @@ export const DisciplinaConteudo = sequelize.define(
 
 export const Meta = sequelize.define(
   "Meta",
-  { id, mentoriaId: { type: DataTypes.INTEGER, allowNull: false }, numero: { type: DataTypes.INTEGER, defaultValue: 0 }, ordem: { type: DataTypes.INTEGER, defaultValue: 0 }, titulo: DataTypes.STRING(255), descricao: DataTypes.TEXT, status: status("ativa") },
+  { id, mentoriaId: { type: DataTypes.INTEGER, allowNull: false }, numero: { type: DataTypes.INTEGER, defaultValue: 0 }, ordem: { type: DataTypes.INTEGER, defaultValue: 0 }, titulo: DataTypes.STRING(255), descricao: DataTypes.TEXT, status: status("ativa"), editadaPainel: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false } },
   { tableName: "metas", name: { singular: "Meta", plural: "Metas" }, indexes: [{ fields: ["mentoria_id", "ordem"] }] },
 );
 
@@ -98,6 +100,8 @@ export const Ciclo = sequelize.define(
     maxTentativas: DataTypes.INTEGER,
     ordem: { type: DataTypes.INTEGER, defaultValue: 0 },
     status: status(),
+    // Alterado no painel (título, ordem, conteúdos): a sincronização não mexe mais.
+    editadoPainel: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   },
   { tableName: "ciclos", indexes: [{ fields: ["mentoria_id", "meta_id"] }, { fields: ["disciplina_id"] }, { fields: ["status"] }] },
 );
@@ -158,7 +162,7 @@ export const ProgressoCiclo = sequelize.define(
 // mentoria/meta/disciplina/conteúdo por RecursoVinculo.
 export const Recurso = sequelize.define(
   "Recurso",
-  { id, titulo: { type: DataTypes.STRING(255), allowNull: false }, tipo: { type: DataTypes.STRING(30), allowNull: false, defaultValue: "meta" }, descricao: DataTypes.TEXT, duracao: DataTypes.STRING(40), materiais: { type: DataTypes.JSONB, allowNull: false, defaultValue: [] }, ordem: { type: DataTypes.INTEGER, defaultValue: 0 }, status: status() },
+  { id, titulo: { type: DataTypes.STRING(255), allowNull: false }, tipo: { type: DataTypes.STRING(30), allowNull: false, defaultValue: "meta" }, descricao: DataTypes.TEXT, duracao: DataTypes.STRING(40), materiais: { type: DataTypes.JSONB, allowNull: false, defaultValue: [] }, ordem: { type: DataTypes.INTEGER, defaultValue: 0 }, status: status(), editadoPainel: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false } },
   { tableName: "recursos" },
 );
 

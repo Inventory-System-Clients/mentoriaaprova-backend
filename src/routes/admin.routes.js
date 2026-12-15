@@ -76,8 +76,17 @@ router.post("/comunicados", exigir("comunicacao:enviar"), rota(async (req, res) 
 
 // ----------------------------------------------------------------- mentorias
 router.get("/mentorias", exigir("mentorias:ver"), rota(async (_req, res) => res.json(await admin.listarMentorias())));
-// A estrutura (metas, ciclos, conteúdos) segue vindo do sistema antigo até a
-// virada; aqui se editam as regras próprias, que a sincronização não toca.
+router.post("/mentorias", exigir("mentorias:editar"), rota(async (req, res) => {
+  const m = await mentoriaAdmin.criarMentoria(req.body);
+  auditar(req, "CRIAR_MENTORIA", "Mentoria", m.id, { nome: m.nome, status: m.status });
+  res.status(201).json(m);
+}));
+router.put("/mentorias/:id", exigir("mentorias:editar"), rota(async (req, res) => {
+  const { mentoria, antes } = await mentoriaAdmin.editarMentoria(id(req.params.id), req.body);
+  auditar(req, "EDITAR_MENTORIA", "Mentoria", mentoria.id, { antes, depois: { nome: mentoria.nome, status: mentoria.status } });
+  res.json(mentoria);
+}));
+// Regras próprias da mentoria (a sincronização não toca).
 router.put("/mentorias/:id/regras", exigir("mentorias:editar"), rota(async (req, res) => {
   const mentoria = await Mentoria.findByPk(id(req.params.id));
   if (!mentoria) throw erroHttp(404, "Mentoria não encontrada.");
@@ -101,6 +110,79 @@ router.put("/aulas/:id", exigir("mentorias:editar"), rota(async (req, res) => {
   const { aula, antes } = await mentoriaAdmin.editarAula(id(req.params.id), req.body);
   auditar(req, "EDITAR_AULA", "Aula", aula.id, { antes, depois: { titulo: aula.titulo, videoId: aula.videoId } });
   res.json(aula);
+}));
+// Estrutura editável: metas, etapas (ciclos) e videoaulas.
+router.get("/catalogo/disciplinas", exigir("mentorias:ver"), rota(async (_req, res) => res.json(await mentoriaAdmin.catalogo.disciplinas())));
+router.get("/catalogo/disciplinas/:id/conteudos", exigir("mentorias:ver"), rota(async (req, res) => res.json(await mentoriaAdmin.catalogo.conteudos(id(req.params.id)))));
+router.post("/mentorias/:id/metas", exigir("mentorias:editar"), rota(async (req, res) => {
+  const meta = await mentoriaAdmin.metas.criar(id(req.params.id), req.body);
+  auditar(req, "CRIAR_META", "Meta", meta.id, { mentoriaId: meta.mentoriaId, titulo: meta.titulo });
+  res.status(201).json(meta);
+}));
+router.put("/mentorias/:id/metas/ordem", exigir("mentorias:editar"), rota(async (req, res) => {
+  await mentoriaAdmin.metas.ordenar(id(req.params.id), req.body?.ids);
+  auditar(req, "ORDENAR_METAS", "Mentoria", req.params.id, { ids: req.body?.ids });
+  res.json({ ok: true });
+}));
+router.put("/mentorias/:id/metas/:metaId", exigir("mentorias:editar"), rota(async (req, res) => {
+  const { meta, antes } = await mentoriaAdmin.metas.editar(id(req.params.id), id(req.params.metaId), req.body);
+  auditar(req, "EDITAR_META", "Meta", meta.id, { antes, depois: { titulo: meta.titulo, descricao: meta.descricao } });
+  res.json(meta);
+}));
+router.delete("/mentorias/:id/metas/:metaId", exigir("mentorias:editar"), rota(async (req, res) => {
+  const meta = await mentoriaAdmin.metas.remover(id(req.params.id), id(req.params.metaId));
+  auditar(req, "REMOVER_META", "Meta", meta.id, { mentoriaId: meta.mentoriaId, titulo: meta.titulo });
+  res.json({ ok: true });
+}));
+router.put("/mentorias/:id/metas/:metaId/etapas/ordem", exigir("mentorias:editar"), rota(async (req, res) => {
+  await mentoriaAdmin.etapas.ordenar(id(req.params.id), id(req.params.metaId), req.body?.ids);
+  auditar(req, "ORDENAR_ETAPAS", "Meta", req.params.metaId, { ids: req.body?.ids });
+  res.json({ ok: true });
+}));
+router.post("/mentorias/:id/etapas", exigir("mentorias:editar"), rota(async (req, res) => {
+  const r = await mentoriaAdmin.etapas.criar(id(req.params.id), req.body);
+  auditar(req, "CRIAR_ETAPA", "Ciclo", r.ciclo.id, { mentoriaId: r.ciclo.mentoriaId, metaId: r.ciclo.metaId, disciplinaId: r.ciclo.disciplinaId });
+  res.status(201).json(r);
+}));
+router.put("/mentorias/:id/etapas/:cicloId", exigir("mentorias:editar"), rota(async (req, res) => {
+  const { ciclo, antes } = await mentoriaAdmin.etapas.editar(id(req.params.id), id(req.params.cicloId), req.body);
+  auditar(req, "EDITAR_ETAPA", "Ciclo", ciclo.id, { antes, depois: { titulo: ciclo.titulo, tipo: ciclo.tipo, disciplinaId: ciclo.disciplinaId, questoesPrevistas: ciclo.questoesPrevistas } });
+  res.json(ciclo);
+}));
+router.delete("/mentorias/:id/etapas/:cicloId", exigir("mentorias:editar"), rota(async (req, res) => {
+  const ciclo = await mentoriaAdmin.etapas.remover(id(req.params.id), id(req.params.cicloId));
+  auditar(req, "REMOVER_ETAPA", "Ciclo", ciclo.id, { mentoriaId: ciclo.mentoriaId, metaId: ciclo.metaId });
+  res.json({ ok: true });
+}));
+router.post("/mentorias/:id/grupos", exigir("mentorias:editar"), rota(async (req, res) => {
+  const g = await mentoriaAdmin.grupos.criar(id(req.params.id), req.body);
+  auditar(req, "CRIAR_GRUPO_AULAS", "Recurso", g.id, { mentoriaId: req.params.id, titulo: g.titulo, tipo: g.tipo });
+  res.status(201).json(g);
+}));
+router.put("/mentorias/:id/grupos/:recursoId", exigir("mentorias:editar"), rota(async (req, res) => {
+  const { recurso, antes } = await mentoriaAdmin.grupos.editar(id(req.params.id), id(req.params.recursoId), req.body);
+  auditar(req, "EDITAR_GRUPO_AULAS", "Recurso", recurso.id, { antes, depois: { titulo: recurso.titulo, status: recurso.status } });
+  res.json(recurso);
+}));
+router.delete("/mentorias/:id/grupos/:recursoId", exigir("mentorias:editar"), rota(async (req, res) => {
+  const recurso = await mentoriaAdmin.grupos.remover(id(req.params.id), id(req.params.recursoId));
+  auditar(req, "REMOVER_GRUPO_AULAS", "Recurso", recurso.id, { titulo: recurso.titulo });
+  res.json({ ok: true });
+}));
+router.post("/mentorias/:id/grupos/:recursoId/aulas", exigir("mentorias:editar"), rota(async (req, res) => {
+  const aula = await mentoriaAdmin.criarAula(id(req.params.id), id(req.params.recursoId), req.body);
+  auditar(req, "CRIAR_AULA", "Aula", aula.id, { recursoId: aula.recursoId, titulo: aula.titulo, videoId: aula.videoId });
+  res.status(201).json(aula);
+}));
+router.put("/mentorias/:id/grupos/:recursoId/aulas/ordem", exigir("mentorias:editar"), rota(async (req, res) => {
+  await mentoriaAdmin.ordenarAulas(id(req.params.id), id(req.params.recursoId), req.body?.ids);
+  auditar(req, "ORDENAR_AULAS", "Recurso", req.params.recursoId, { ids: req.body?.ids });
+  res.json({ ok: true });
+}));
+router.delete("/mentorias/:id/aulas/:aulaId", exigir("mentorias:editar"), rota(async (req, res) => {
+  const aula = await mentoriaAdmin.removerAula(id(req.params.id), id(req.params.aulaId));
+  auditar(req, "REMOVER_AULA", "Aula", aula.id, { titulo: aula.titulo });
+  res.json({ ok: true });
 }));
 router.get("/mentorias/:id/ao-vivo", exigir("mentorias:ver"), rota(async (req, res) => res.json(await mentoriaAdmin.aoVivo.listar(id(req.params.id)))));
 router.post("/mentorias/:id/ao-vivo", exigir("mentorias:editar"), rota(async (req, res) => {

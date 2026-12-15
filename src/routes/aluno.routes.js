@@ -8,7 +8,7 @@ import * as gamificacao from "../services/gamificacaoService.js";
 import * as financeiro from "../services/financeiroService.js";
 import { montarTrilha, garantirAcesso } from "../services/progressaoService.js";
 import { extrasParaAluno } from "../services/mentoriaAdminService.js";
-import { estadoDoMascote } from "../services/mascoteService.js";
+import { estadoDoMascote, guardaRoupaDoAluno, vestir } from "../services/mascoteService.js";
 import { doAluno as duvidas } from "../services/duvidaService.js";
 import { rankingParaAluno } from "../services/rankingMentoriaService.js";
 import { Usuario, Notificacao, QuestaoReporte, AvaliacaoQuestao } from "../models/index.js";
@@ -25,6 +25,9 @@ const id = (v) => {
 };
 
 router.get("/mascote", rota(async (req, res) => res.json(await estadoDoMascote(req.usuario))));
+router.get("/mascote/guarda-roupa", rota(async (req, res) => res.json(await guardaRoupaDoAluno(req.usuario.id))));
+router.put("/mascote/visual", rota(async (req, res) => res.json(await vestir(req.usuario.id, req.body))));
+router.post("/conquistas/vistas", rota(async (req, res) => res.json({ marcadas: await gamificacao.marcarVistas(req.usuario.id) })));
 router.get("/inicio", rota(async (req, res) => res.json(await aluno.painelInicial(req.usuario))));
 router.get("/mentorias", rota(async (req, res) => res.json(await aluno.mentoriasDoAluno(req.usuario.id))));
 router.get("/mentorias/:id", rota(async (req, res) => {
@@ -71,7 +74,10 @@ router.post("/questoes/:id/reportar", limitar({ chave: "reporte", janelaMs: 60 *
 }));
 
 router.get("/desempenho", rota(async (req, res) => res.json(await aluno.desempenho(req.usuario.id))));
-router.get("/gamificacao", rota(async (req, res) => res.json(await gamificacao.resumo(req.usuario.id))));
+router.get("/gamificacao", rota(async (req, res) => {
+  await gamificacao.verificarConquistas(req.usuario.id);
+  res.json(await gamificacao.resumo(req.usuario.id));
+}));
 router.get("/ranking", rota(async (req, res) => {
   const mentoriaId = req.query.mentoriaId ? id(req.query.mentoriaId) : null;
   if (mentoriaId) await garantirAcesso(req.usuario, mentoriaId);
@@ -107,7 +113,8 @@ router.put("/perfil", rota(async (req, res) => {
 }));
 
 router.get("/assinatura", rota(async (req, res) => res.json(await financeiro.minhaAssinatura(req.usuario.id))));
-router.get("/planos", rota(async (_req, res) => res.json(await financeiro.planos.listar(true, { comMentorias: true }))));
+router.get("/planos", rota(async (req, res) => res.json(await financeiro.planosParaAluno(req.usuario.id))));
+router.get("/mentorias-disponiveis", rota(async (req, res) => res.json(await financeiro.mentoriasDisponiveis(req.usuario.id))));
 router.post("/planos/simular", rota(async (req, res) => {
   const r = await financeiro.simular(id(req.body?.planoId), req.body?.cupom, req.body?.forma);
   res.json({ valorCentavos: r.valorCentavos, valorOriginalCentavos: r.valorOriginalCentavos, cupom: r.cupom, opcao: r.opcao });

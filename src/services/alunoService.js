@@ -234,7 +234,7 @@ export const registrarProgressoVideo = async (usuario, aulaId, { posicaoSegundos
   if (concluiuAgora) {
     const gam = await lerGrupo("gamificacao");
     await darXp({ usuarioId: usuario.id, tipo: "aula", pontos: gam.xpAulaConcluida, referencia: `aula:${aula.videoId}` });
-    conquistas = await verificarConquistas(usuario.id);
+    conquistas = await verificarConquistas(usuario.id, { forcar: true });
   }
   return { percentual: Math.max(registro.percentual, percentual), concluida: registro.concluida, concluiuAgora, conquistas };
 };

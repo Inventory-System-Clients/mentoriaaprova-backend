@@ -108,6 +108,63 @@ export const planos = {
   },
 };
 
+// Mentorias que um plano libera (lista vazia = todas as ativas).
+const mentoriasDoPlano = async (plano, transaction) => (plano?.mentoriaIds?.length
+  ? plano.mentoriaIds.map(Number)
+  : (await Mentoria.findAll({ where: { status: "ativa" }, attributes: ["id"], raw: true, transaction })).map((m) => m.id));
+
+// Mentorias já cobertas pelas assinaturas em vigor do aluno: { mentoriaId -> nome do plano }.
+const coberturaVigente = async (usuarioId) => {
+  const vigentes = await Assinatura.findAll({ where: { usuarioId, status: ["ativa", "atrasada"] }, include: [{ model: Plano }] });
+  const cobertura = new Map();
+  for (const v of vigentes) for (const m of await mentoriasDoPlano(v.Plano)) cobertura.set(m, v.Plano?.nome || "atual");
+  return cobertura;
+};
+
+const matriculasAtivas = async (usuarioId) => new Set((await Matricula.findAll({
+  where: { usuarioId, status: "ativa", [Op.or]: [{ dataFim: null }, { dataFim: { [Op.gte]: hojeISO() } }] },
+  attributes: ["mentoriaId"], raw: true,
+})).map((m) => m.mentoriaId));
+
+// Planos à venda para este aluno. Ele pode ter várias assinaturas, desde que
+// não liberem a mesma mentoria duas vezes ("bloqueio" explica por quê).
+export const planosParaAluno = async (usuarioId) => {
+  const [lista, cobertura, ativas] = await Promise.all([planos.listar(true, { comMentorias: true }), coberturaVigente(usuarioId), matriculasAtivas(usuarioId)]);
+  const todas = (await Mentoria.findAll({ where: { status: "ativa" }, attributes: ["id"], raw: true })).map((m) => m.id);
+  return lista.map((p) => {
+    const ids = p.mentoriaIds.length ? p.mentoriaIds.map(Number) : todas;
+    const comum = ids.find((m) => cobertura.has(m));
+    return {
+      ...p,
+      bloqueio: comum ? `Você já tem esta mentoria pela assinatura “${cobertura.get(comum)}”.` : null,
+      jaTenho: ids.length > 0 && ids.every((m) => ativas.has(m)),
+    };
+  });
+};
+
+// Mentorias à venda que o aluno ainda não tem, com os planos que as liberam.
+export const mentoriasDisponiveis = async (usuarioId) => {
+  const [planosAluno, ativas] = await Promise.all([planosParaAluno(usuarioId), matriculasAtivas(usuarioId)]);
+  const mentorias = await Mentoria.findAll({
+    where: { status: "ativa", id: { [Op.notIn]: [...ativas, 0] } },
+    attributes: ["id", "nome", "descricao", "imagemUrl", "banca", "cargo", "videoApresentacao"],
+    order: [["nome", "ASC"]],
+  });
+  if (!mentorias.length) return [];
+  const [metas] = await sequelize.query(
+    `SELECT mentoria_id AS "mentoriaId", COUNT(*)::int AS n FROM metas WHERE mentoria_id IN (:ids) AND status NOT IN ('removido_legado','inativa') GROUP BY 1`,
+    { replacements: { ids: mentorias.map((m) => m.id) } },
+  );
+  const nMetas = new Map(metas.map((l) => [l.mentoriaId, l.n]));
+  return mentorias
+    .map((m) => ({
+      ...m.get({ plain: true }),
+      metas: nMetas.get(m.id) || 0,
+      planos: planosAluno.filter((p) => !p.bloqueio && (!p.mentoriaIds.length || p.mentoriaIds.map(Number).includes(m.id))),
+    }))
+    .filter((m) => m.planos.length);
+};
+
 // ------------------------------------------------------------------- cupons
 
 export const cupons = {
@@ -204,16 +261,23 @@ export const assinar = async (usuario, { planoId, forma, cupom: codigoCupom }, {
   const provedor = await provedorAtual();
   const pendente = await Assinatura.findOne({ where: { usuarioId: aluno.id, planoId: plano.id, forma: opcao.forma, provedor, status: "pendente", valorCentavos, createdAt: { [Op.gte]: new Date(Date.now() - 24 * 3600_000) } }, order: [["id", "DESC"]] });
   if (pendente?.checkoutUrl) return { assinaturaId: pendente.id, checkoutUrl: pendente.checkoutUrl };
-  const vigente = await Assinatura.findOne({ where: { usuarioId: aluno.id, status: ["ativa", "atrasada"] } });
-  if (vigente) throw erroHttp(409, "Já existe uma assinatura em vigor. Para trocar, fale com a equipe ou cancele a atual.");
+  // Pode ter várias assinaturas, desde que não liberem a mesma mentoria.
+  const alvo = new Set(await mentoriasDoPlano(plano));
+  const cobertura = await coberturaVigente(aluno.id);
+  const repetida = [...alvo].find((m) => cobertura.has(m));
+  if (repetida) {
+    const nome = (await Mentoria.findByPk(repetida, { attributes: ["nome"] }))?.nome;
+    throw erroHttp(409, `Você já tem acesso a ${nome || "esta mentoria"} pela assinatura “${cobertura.get(repetida)}”. Para trocar de plano, fale com a equipe ou cancele a atual.`);
+  }
   // Reserva o uso do cupom já (dois pedidos juntos não passam do limite).
   if (cupom) {
     const [reservado] = await Cupom.update({ usos: sequelize.literal("usos + 1") }, { where: { id: cupom.id, ...(cupom.usosMaximos ? { usos: { [Op.lt]: cupom.usosMaximos } } : {}) } });
     if (!reservado) throw erroHttp(422, "Cupom esgotado.");
   }
-  // Assinatura antiga bloqueada: encerra (a nova substitui).
-  const antigas = await Assinatura.findAll({ where: { usuarioId: aluno.id, status: "inadimplente" } });
+  // Assinatura antiga bloqueada das mesmas mentorias: encerra (a nova substitui).
+  const antigas = await Assinatura.findAll({ where: { usuarioId: aluno.id, status: "inadimplente" }, include: [{ model: Plano }] });
   for (const v of antigas) {
+    if (!(await mentoriasDoPlano(v.Plano)).some((m) => alvo.has(m))) continue;
     await Cobranca.update({ status: "cancelada" }, { where: { assinaturaId: v.id, status: "pendente" } });
     await v.update({ status: "encerrada", renovacaoAutomatica: false });
     if (v.provedor === "mercadopago" && v.forma === "cartao_recorrente" && v.provedorId) mp.cancelarAssinatura(v.provedorId).catch((e) => console.error("[mercadopago] cancelar antiga:", e.message));
@@ -286,14 +350,15 @@ const aplicarAcesso = async (assinatura, transaction) => {
   const fim = fimDoAcesso(assinatura, tolerancia);
   if (!fim) return;
   const plano = await Plano.findByPk(assinatura.planoId, { transaction });
-  const mentoriaIds = plano?.mentoriaIds?.length
-    ? plano.mentoriaIds
-    : (await Mentoria.findAll({ where: { status: "ativa" }, attributes: ["id"], raw: true, transaction })).map((m) => m.id);
+  const mentoriaIds = await mentoriasDoPlano(plano, transaction);
   for (const mentoriaId of mentoriaIds) {
     const minha = await Matricula.findOne({ where: { usuarioId: assinatura.usuarioId, mentoriaId, assinaturaId: assinatura.id }, transaction });
     const existente = minha || (await Matricula.findOne({ where: { usuarioId: assinatura.usuarioId, mentoriaId }, order: [["id", "DESC"]], transaction }));
     // Matrícula vitalícia do sistema antigo continua como está.
     if (!minha && existente && existente.status === "ativa" && !existente.dataFim && !existente.assinaturaId) continue;
+    // Matrícula de outra assinatura em vigor: não toma para si.
+    if (!minha && existente?.assinaturaId && existente.assinaturaId !== assinatura.id
+      && (await Assinatura.count({ where: { id: existente.assinaturaId, status: ["ativa", "atrasada"] }, transaction }))) continue;
     if (existente) {
       if (existente.status !== "ativa" || existente.dataFim !== fim || existente.assinaturaId !== assinatura.id) await existente.update({ status: "ativa", dataFim: fim, assinaturaId: assinatura.id }, { transaction });
     }

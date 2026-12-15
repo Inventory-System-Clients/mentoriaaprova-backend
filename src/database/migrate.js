@@ -7,6 +7,10 @@ import { Usuario } from "../models/index.js";
 // são do sistema antigo (preservados na importação), então um cadastro novo
 // lá durante a transição nunca colide com um cadastro novo aqui.
 export const INICIO_IDS_NOVOS = 10_000_000;
+// Aulas antigas têm id = id do post × 1000 + posição (passa de 10 milhões), então
+// as criadas no painel começam numa faixa própria, longe das que vêm do antigo.
+export const INICIO_IDS_AULAS_NOVAS = 1_000_000_000;
+const inicioDe = (tabela) => (tabela === "aulas" ? INICIO_IDS_AULAS_NOVAS : INICIO_IDS_NOVOS);
 
 const TABELAS_COM_ID_LEGADO = [
   "usuarios", "carreiras", "mentorias", "disciplinas", "conteudos", "disciplina_conteudos", "metas",
@@ -17,7 +21,7 @@ const TABELAS_COM_ID_LEGADO = [
 export const ajustarSequencias = async () => {
   for (const tabela of TABELAS_COM_ID_LEGADO) {
     await sequelize.query(
-      `SELECT setval(pg_get_serial_sequence('${tabela}', 'id'), GREATEST((SELECT COALESCE(MAX(id), 0) FROM ${tabela} WHERE id >= ${INICIO_IDS_NOVOS}), ${INICIO_IDS_NOVOS}), (SELECT COUNT(*) > 0 FROM ${tabela} WHERE id >= ${INICIO_IDS_NOVOS}))`,
+      `SELECT setval(pg_get_serial_sequence('${tabela}', 'id'), GREATEST((SELECT COALESCE(MAX(id), 0) FROM ${tabela} WHERE id >= ${inicioDe(tabela)}), ${inicioDe(tabela)}), (SELECT COUNT(*) > 0 FROM ${tabela} WHERE id >= ${inicioDe(tabela)}))`,
     );
   }
 };

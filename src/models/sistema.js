@@ -33,7 +33,9 @@ export const XpEvento = sequelize.define(
 
 export const ConquistaUsuario = sequelize.define(
   "ConquistaUsuario",
-  { id, usuarioId: { type: DataTypes.INTEGER, allowNull: false }, codigo: { type: DataTypes.STRING(60), allowNull: false }, vistaEm: DataTypes.DATE },
+  // Repetíveis (presença do mês, mentoria concluída) gravam "codigo:chave" e o
+// contexto em "detalhe" ({ mes } ou { mentoriaId, mentoria }).
+  { id, usuarioId: { type: DataTypes.INTEGER, allowNull: false }, codigo: { type: DataTypes.STRING(100), allowNull: false }, detalhe: { type: DataTypes.JSONB, allowNull: false, defaultValue: {} }, vistaEm: DataTypes.DATE },
   { tableName: "conquistas_usuario", updatedAt: false, indexes: [{ unique: true, fields: ["usuario_id", "codigo"] }] },
 );
 
